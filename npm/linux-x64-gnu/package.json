@@ -1,6 +1,6 @@
 {
   "name": "@c9up/rune-linux-x64-gnu",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "The linux-x64-gnu native engine of @c9up/rune, installed by it as an optional dependency.",
   "os": [
     "linux"

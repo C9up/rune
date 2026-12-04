@@ -1,6 +1,6 @@
 {
   "name": "@c9up/rune",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "Rune — Validation engine for the Ream framework",
   "license": "MIT",
   "type": "module",
@@ -34,11 +34,11 @@
     "@c9up/flare": "^0.1.0"
   },
   "optionalDependencies": {
-    "@c9up/rune-linux-x64-gnu": "0.2.5",
-    "@c9up/rune-linux-arm64-gnu": "0.2.5",
-    "@c9up/rune-darwin-x64": "0.2.5",
-    "@c9up/rune-darwin-arm64": "0.2.5",
-    "@c9up/rune-win32-x64-msvc": "0.2.5"
+    "@c9up/rune-linux-x64-gnu": "0.2.6",
+    "@c9up/rune-linux-arm64-gnu": "0.2.6",
+    "@c9up/rune-darwin-x64": "0.2.6",
+    "@c9up/rune-darwin-arm64": "0.2.6",
+    "@c9up/rune-win32-x64-msvc": "0.2.6"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.8",
