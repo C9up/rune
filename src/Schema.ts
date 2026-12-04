@@ -1352,9 +1352,6 @@ function chainToJSONSchema(
 				modified = rule.toJSONSchema(modified, rule.ruleOptions);
 			}
 		}
-		if (chain.isNullable && typeof node.type === "string") {
-			node.type = [node.type, "null"];
-		}
 		const nested = chain.getProperties();
 		if (nested) {
 			Object.assign(
@@ -1362,7 +1359,6 @@ function chainToJSONSchema(
 				chainToJSONSchema(nested, chain.allowsUnknown === true),
 			);
 		}
-		if (chain.metadata) Object.assign(modified, chain.metadata);
 
 		// Containers: describe what they hold, not just that they are containers.
 		const itemChain = chain.arrayItem;
@@ -1390,6 +1386,14 @@ function chainToJSONSchema(
 				? props.item
 				: true;
 		}
+		// Nullability goes on last, once every rule, modifier and nested object
+		// has written its keys: a nested object writes `type: "object"` and a
+		// `.use()` modifier may return a fresh node, and either one used to
+		// erase the `null` added before them.
+		if (chain.isNullable) modified = allowNullInJSONSchema(modified);
+		// Metadata stays on the outer node, so a description is still found on
+		// the property when null forces an `anyOf` wrapper.
+		if (chain.metadata) Object.assign(modified, chain.metadata);
 		properties[field] = modified;
 		if (!chain.isOptionalField) required.push(field);
 	}
@@ -1404,6 +1408,47 @@ function chainToJSONSchema(
 		// fields the validator silently discards.
 		additionalProperties: allowUnknown,
 	};
+}
+
+/** Keywords that can refuse `null` on a node that declares no `type`. */
+const NULL_REFUSING_KEYWORDS = [
+	"enum",
+	"const",
+	"oneOf",
+	"allOf",
+	"not",
+	"$ref",
+];
+
+/**
+ * Widen a node so `null` validates against it, as `.nullable()` does for the
+ * validator. A `type` alone is not enough: `enum` (from `enum()`, `in()`,
+ * `literal()`, non-strict `boolean()`) refuses every value it does not list,
+ * whatever the `type` says, so such a node is wrapped in
+ * `anyOf: [node, { type: "null" }]` as upstream does. A node with neither a
+ * `type` nor a refusing keyword already admits `null` and is left alone
+ * (upstream narrows it to `type: "null"`, which refuses every non-null value
+ * the validator accepts).
+ */
+function allowNullInJSONSchema(
+	node: Record<string, unknown>,
+): Record<string, unknown> {
+	const nullNode = { type: "null" };
+	const anyOf = node.anyOf;
+	if (Array.isArray(anyOf)) {
+		node.anyOf = [...anyOf, nullNode];
+		return node;
+	}
+	if (NULL_REFUSING_KEYWORDS.some((keyword) => keyword in node)) {
+		return { anyOf: [node, nullNode] };
+	}
+	const type = node.type;
+	if (typeof type === "string" && type !== "null") {
+		node.type = [type, "null"];
+	} else if (Array.isArray(type) && !type.includes("null")) {
+		node.type = [...type, "null"];
+	}
+	return node;
 }
 
 /** Narrow to a string-keyed record — used when threading nested JSON Schema. */
@@ -2289,7 +2334,9 @@ export function schema(
 				? node.data
 				: {};
 		}
-		return chainToJSONSchema(compiledFields, root.allowsUnknown);
+		const built = chainToJSONSchema(compiledFields, root.allowsUnknown);
+		// A nullable root object accepts `null`, so its schema has to as well.
+		return root.isNullable ? allowNullInJSONSchema(built) : built;
 	}
 
 	/**
