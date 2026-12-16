@@ -1,12 +1,12 @@
 /**
- * `decimal(n)` counts the decimal places of plain decimal notation only. A
+ * `decimal()` counts the decimal places of plain decimal notation only. A
  * number JavaScript prints with an exponent (`1e-7`) is refused, as it is
  * upstream, instead of counting as a whole number.
  */
 import { describe, expect, it } from "vitest";
 import rune from "../../src/index.js";
 
-const order = rune.create({ amount: rune.number().positive().decimal(2) });
+const order = rune.create({ amount: rune.number().positive().decimal([0, 2]) });
 
 describe("rune > decimal() and exponent notation", () => {
 	it("refuses a sub-cent amount whatever notation carries it", () => {
@@ -29,7 +29,7 @@ describe("rune > decimal() and exponent notation", () => {
 		for (const amount of [1, 1.5, 19.99, "19.99", "1e2", 1e20, 0.01]) {
 			expect(order.validateResult({ amount }).valid).toBe(true);
 		}
-		const signed = rune.create({ delta: rune.number().decimal(2) });
+		const signed = rune.create({ delta: rune.number().decimal([0, 2]) });
 		expect(signed.validateResult({ delta: -0.25 }).valid).toBe(true);
 		expect(signed.validateResult({ delta: -1e-7 }).valid).toBe(false);
 	});

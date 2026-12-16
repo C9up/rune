@@ -76,6 +76,7 @@ import {
 	exists,
 	getNestedValue,
 	isCreditCard as isCardNumber,
+	isDecimal,
 	isMissing,
 	isUUID,
 } from "./helpers.js";
@@ -4554,27 +4555,24 @@ export class RuleChain<Output = unknown> {
 		return this;
 	}
 
-	/** Number must have at most `digits` decimal places (TS-only). */
+	/**
+	 * Number of decimal places (upstream `decimal`): `decimal(2)` wants exactly
+	 * two, `decimal([0, 2])` zero to two. The value is read as JavaScript
+	 * prints it, through validator.js `isDecimal` as upstream calls it, so a
+	 * number printed with an exponent (`1e-7`, `1e21`) has no plain decimal
+	 * places to count and is refused. TS-only.
+	 */
 	decimal(digits: number | [number, number]): this {
-		// upstream accepts a `[min, max]` range as well as a single maximum.
-		const [min, max] = Array.isArray(digits) ? digits : [0, digits];
+		const range = Array.isArray(digits) ? digits : [digits];
+		const options = {
+			force_decimal: range[0] !== 0,
+			decimal_digits: range.join(","),
+		};
 		this.#pushRule({
 			name: "decimal",
-			args: { digits },
-			validate: (v) => {
-				if (typeof v !== "number" || !Number.isFinite(v)) return false;
-				// Only plain decimal notation is counted, as upstream's `isDecimal`
-				// reads it. JavaScript prints a number below 1e-6 (or from 1e21 up)
-				// with an exponent, and `1e-7` has no "." to count digits after:
-				// it passed `decimal(2)` with seven decimal places.
-				const plain = /^-?\d+(?:\.(\d+))?$/.exec(String(v));
-				if (plain === null) return false;
-				const places = plain[1]?.length ?? 0;
-				return places >= min && places <= max;
-			},
-			message: Array.isArray(digits)
-				? `Must have between ${min} and ${max} decimal places`
-				: `Must have at most ${max} decimal places`,
+			args: { digits: range.join("-") },
+			validate: (v) => typeof v === "number" && isDecimal(String(v), options),
+			message: `Must have ${range.join("-")} decimal places`,
 		});
 		return this;
 	}
