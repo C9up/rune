@@ -851,15 +851,20 @@ export function getConvertEmptyStringsToNull(): boolean {
 }
 
 /**
- * The value a validated node starts from: `""` reads as `null` once the global
- * conversion is on.
+ * The value a validated node starts from: a blank string (`""`, `"   "`)
+ * reads as `null` once the global conversion is on, as upstream's compiler
+ * tests `value.trim() === ''`.
  *
  * Applied per DECLARED node, as upstream does it, never to the payload as a
  * whole: walking the raw input recursed into every undeclared key, and a 10 KB
  * body nested 5000 deep overflowed the stack before a single rule ran.
  */
 function emptyStringAsNull(value: unknown): unknown {
-	return convertEmptyStringsToNull && value === "" ? null : value;
+	return convertEmptyStringsToNull &&
+		typeof value === "string" &&
+		value.trim() === ""
+		? null
+		: value;
 }
 
 /** Bind (or clear, with `null`) the resolver backing `activeUrl()`. */
