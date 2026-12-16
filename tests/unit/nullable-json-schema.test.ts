@@ -57,7 +57,7 @@ describe("rune > JSON Schema of a nullable field admits null", () => {
 	it("non-strict boolean().nullable() adds null beside the accepted spellings", () => {
 		const node = fieldSchema(rules.boolean().nullable());
 		expect(node.anyOf).toEqual([
-			{ enum: expect.arrayContaining([true, false, "on", "off"]) },
+			{ enum: expect.arrayContaining([true, false, "on", "0"]) },
 			NULL,
 		]);
 	});

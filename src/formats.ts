@@ -21,6 +21,15 @@ import {
 /** The `#` is required, as upstream's `helpers.isHexColor` requires it. */
 const HEX_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const ULID_RE = /^[0-7][0-9ABCDEFGHJKMNPQRSTVWXYZ]{25}$/i;
+/**
+ * Three dot-separated base64url segments, as validator.js's `isJWT` reads
+ * them.
+ *
+ * NAMED DEVIATION (stricter): the header and the payload must not be empty.
+ * validator.js accepts an empty segment anywhere, so `".."` passes there; a
+ * token with no header or no claims is not a token. The signature may be
+ * empty, as an unsecured (`alg: none`) token has none.
+ */
 const JWT_RE = /^[\w-]+\.[\w-]+\.[\w-]*$/;
 const IPV4_RE =
 	/^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
@@ -60,6 +69,15 @@ function isIpV6(v: string): boolean {
 		.every((g) => /^[0-9a-f]{1,4}$/i.test(g));
 }
 
+/**
+ * An IPv4 or IPv6 address, as validator.js's `isIP` reads it.
+ *
+ * NAMED DEVIATION (stricter): an IPv6 zone id (`fe80::1%eth0`) is refused;
+ * validator.js accepts one. A zone id names an interface of the machine that
+ * wrote the address, so it means nothing to the server that receives it, and
+ * the `%` it carries is the percent-encoding sign everywhere the address is
+ * put in a URL. `url()` refuses it in a host for the same reason.
+ */
 export function isIpAddress(v: string, version?: 4 | 6): boolean {
 	if (version === 4) return IPV4_RE.test(v);
 	if (version === 6) return isIpV6(v);

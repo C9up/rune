@@ -13,6 +13,16 @@
 /** Formats accepted by `rules.date({ formats })`. */
 export type DateFormat = "iso8601" | "x" | "X" | (string & {});
 
+/**
+ * What `date()` accepts with no `formats` (upstream `DEFAULT_DATE_FORMATS`):
+ * a date, or a date and a time separated by a space. An ISO 8601 string with
+ * a `T` or an offset needs `formats: ['iso8601']`.
+ */
+export const DEFAULT_DATE_FORMATS: readonly DateFormat[] = [
+	"YYYY-MM-DD",
+	"YYYY-MM-DD HH:mm:ss",
+];
+
 const ISO_RE =
 	/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
 

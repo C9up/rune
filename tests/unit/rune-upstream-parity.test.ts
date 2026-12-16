@@ -66,12 +66,28 @@ describe("rune > new schema types", () => {
 		expect(bad.errors[0]?.field).toBe("counts.b");
 	});
 
-	it("tuple() pins each position and rejects a wrong length", () => {
+	it("tuple() pins each position, as upstream", () => {
 		const v = schema({ point: rules.tuple([rules.number(), rules.string()]) });
 		expect(v.validateResult({ point: [1, "a"] }).valid).toBe(true);
 		expect(v.validateResult({ point: ["a", 1] }).valid).toBe(false);
-		// An extra item must not be silently ignored.
-		expect(v.validateResult({ point: [1, "a", 99] }).valid).toBe(false);
+		// A missing position is reported by its own chain.
+		const short = v.validateResult({ point: [1] });
+		expect(short.errors.map(({ field, rule }) => ({ field, rule }))).toEqual([
+			{ field: "point.1", rule: "required" },
+		]);
+		// An extra item is dropped from the output, as upstream drops it...
+		expect(v.validateOrThrow({ point: [1, "a", 99] }).point).toEqual([1, "a"]);
+		// ...and kept, unvalidated, under allowUnknownProperties().
+		const open = schema({
+			point: rules
+				.tuple([rules.number(), rules.string()])
+				.allowUnknownProperties(),
+		});
+		expect(open.validateOrThrow({ point: [1, "a", 99] }).point).toEqual([
+			1,
+			"a",
+			99,
+		]);
 	});
 
 	it("union() passes on the first matching branch", () => {

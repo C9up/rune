@@ -7,6 +7,7 @@
 import {
 	type CompareUnit,
 	type DateFormat,
+	DEFAULT_DATE_FORMATS,
 	parseDateValue,
 	resolveOperand,
 	truncateTo,
@@ -968,6 +969,13 @@ function toDatabaseCheck(
  * untouched text input silently becomes a quantity of zero, and no rule after
  * it can tell that apart from someone typing "0". Use `.optional()` to accept
  * an absent value.
+ *
+ * NAMED DEVIATION — only a string is coerced. Upstream runs every value
+ * through `Number()`, so `true` becomes `1`, `false` and `[]` become `0` and
+ * `[5]` becomes `5`. A boolean or an array where a number is expected is a
+ * client sending the wrong field (a checked box read as a quantity of one),
+ * not a number spelled as text; refusing it is what the type rule is for.
+ * The native engine coerces the same way, so both paths agree.
  */
 function coerceNumber(value: unknown): unknown {
 	if (typeof value !== "string") return value;
@@ -1228,7 +1236,6 @@ const BOOLEAN_JSON_SCHEMA_VALUES: readonly (string | number | boolean)[] = [
 	0,
 	"false",
 	false,
-	"off",
 ];
 
 /** Which container a chain describes, so a length constraint gets its spelling. */
@@ -1326,7 +1333,7 @@ function chainToJSONSchema(
 			if (localName === "boolean" && args.strict !== true) {
 				// Non-strict `boolean()` accepts the string and numeric spellings
 				// too, so claiming `type: "boolean"` describes a validator that does
-				// not exist. rune's list carries `"off"`, which upstream's does not.
+				// not exist. The list is upstream's: `"off"` is not on it.
 				node.enum = BOOLEAN_JSON_SCHEMA_VALUES;
 				delete node.type;
 			}
@@ -1393,7 +1400,9 @@ function chainToJSONSchema(
 				const props = built.properties;
 				return isRecordOfUnknown(props) ? props.item : {};
 			});
-			modified.items = false;
+			// Items past the last position are dropped, or kept under
+			// allowUnknownProperties(): only the closed tuple refuses them.
+			if (!chain.allowsUnknown) modified.items = false;
 		}
 		const recordChain = chain.recordValue;
 		if (recordChain) {
@@ -3002,8 +3011,10 @@ export class RuleChain<Output = unknown> {
 	}
 
 	/**
-	 * Must be a boolean. Like upstream, `"true"`, `"false"`, `"on"`, `"off"`,
-	 * `"1"`, `"0"`, `1` and `0` are coerced; `{ strict: true }` refuses them.
+	 * Must be a boolean. Like upstream, `"true"`, `"on"`, `"1"` and `1` are
+	 * coerced to `true`, `"false"`, `"0"` and `0` to `false`; any other
+	 * spelling (`"off"`, `"TRUE"`, `" true "`) is refused. `{ strict: true }`
+	 * refuses all but `true` and `false`.
 	 */
 	boolean(options?: { strict?: boolean }): RuleChain<boolean> {
 		if (!options?.strict) this.#coercions.push(coerceBoolean);
@@ -3017,15 +3028,16 @@ export class RuleChain<Output = unknown> {
 	}
 
 	/**
-	 * Must be a date (upstream `date()`). ISO 8601 by default; pass `formats`
-	 * for unix timestamps (`x` = ms, `X` = seconds) or a token format such as
+	 * Must be a date (upstream `date()`). `YYYY-MM-DD` or `YYYY-MM-DD HH:mm:ss`
+	 * by default, as upstream; pass `formats` for ISO 8601 (`iso8601`), unix
+	 * timestamps (`x` = ms, `X` = seconds) or a token format such as
 	 * `DD/MM/YYYY`. Parsing is calendar-strict — `2026-02-31` is rejected.
 	 *
 	 * The validated output is a `Date`; bind {@link setDateTransform} to map it
 	 * to your own type once at boot.
 	 */
 	date(options?: { formats?: DateFormat[] }): RuleChain<Date> {
-		const formats = options?.formats ?? ["iso8601"];
+		const formats = options?.formats ?? [...DEFAULT_DATE_FORMATS];
 		this.#dateFormats = formats;
 		this.#pushRule({
 			name: "date",
@@ -3184,7 +3196,7 @@ export class RuleChain<Output = unknown> {
 	): this {
 		const formats = options?.format
 			? [options.format]
-			: (this.#dateFormats ?? ["iso8601"]);
+			: (this.#dateFormats ?? [...DEFAULT_DATE_FORMATS]);
 		const unit: CompareUnit = options?.compare ?? "day";
 		this.#pushUse({
 			__rune: "rule",
@@ -3419,9 +3431,10 @@ export class RuleChain<Output = unknown> {
 	}
 
 	/**
-	 * Fixed-length array with a schema per position (upstream `tuple`). Extra
-	 * items are rejected — a tuple that silently ignores a trailing element is
-	 * how unvalidated data slips through.
+	 * Array with a schema per position (upstream `tuple`). As upstream, a
+	 * missing position is reported by its own chain (`required`, unless it is
+	 * optional), and items past the last position are dropped from the output;
+	 * `allowUnknownProperties()` keeps them, unvalidated.
 	 */
 	tuple<const Items extends readonly RuleChain[]>(
 		items: Items,
@@ -3429,8 +3442,8 @@ export class RuleChain<Output = unknown> {
 		this.#pushRule({
 			name: "tuple",
 			args: { length: items.length },
-			validate: (v) => Array.isArray(v) && v.length === items.length,
-			message: `Must be an array of exactly ${items.length} items`,
+			validate: (v) => Array.isArray(v),
+			message: "Must be an array",
 		});
 		this.#tupleChains = [...items];
 		return this.#retype<{ [K in keyof Items]: OutputOf<Items[K]> }>();
@@ -3801,8 +3814,19 @@ export class RuleChain<Output = unknown> {
 		return this.#enumChoices ?? undefined;
 	}
 
-	/** Must equal a literal value. */
+	/**
+	 * Must equal a literal value. As upstream (`helpers.compareValues`), the
+	 * input is first read as the literal's type: `literal(1)` takes `"1"` and
+	 * `literal(true)` takes `"on"`, and the output is the literal itself.
+	 *
+	 * NAMED DEVIATION — the reading is `number()`'s and `boolean()`'s, not
+	 * upstream's `Number()`: a blank string or a boolean is not read as a
+	 * number, so `literal(0)` refuses `""` and `literal(1)` refuses `true`
+	 * (see `coerceNumber`).
+	 */
 	literal<V extends string | number | boolean>(value: V): RuleChain<V> {
+		if (typeof value === "number") this.#coercions.push(coerceNumber);
+		if (typeof value === "boolean") this.#coercions.push(coerceBoolean);
 		this.#pushRule({
 			name: "literal",
 			args: { value, expectedValue: value },
@@ -5100,10 +5124,18 @@ export class RuleChain<Output = unknown> {
 	/**
 	 * Internal: validate a field value and return errors + transformed value.
 	 *
-	 * The order is upstream's: `parse()` → presence (`optional`/`nullable`) →
-	 * coercion and type rule → mutators → value rules and `use()` rules (bail)
-	 * → children, only when the container itself is valid → async rules →
-	 * `transform()` at output.
+	 * The order: `parse()` → presence (`optional`/`nullable`) → coercion and
+	 * type rule → mutators → value rules and `use()` rules (bail) → children,
+	 * only when the container itself is valid → async rules → `transform()` at
+	 * output.
+	 *
+	 * NAMED DEVIATION — every mutator (`trim`, `toLowerCase`, `escape`,
+	 * `compact`...) runs before every value rule. Upstream registers a mutator
+	 * as one more rule, run where it was declared: `minLength(3).trim()` there
+	 * accepts `" ab "` and outputs `"ab"`, and `in(["a"]).toLowerCase()`
+	 * refuses `"A"`. Here the rules always check the value the handler
+	 * receives, so a validated output can never break its own rules, wherever
+	 * the mutator sits in the chain.
 	 *
 	 * `walk.pending` is the async-rule collector. The traversal itself stays
 	 * sync (it is shared with `validateResult()`); when a collector is
@@ -5389,9 +5421,13 @@ export class RuleChain<Output = unknown> {
 			}
 		}
 
-		// Tuple positions — length was already enforced by the `tuple` rule.
+		// Tuple positions. Items past the last position are dropped, or kept
+		// as sent under `allowUnknownProperties()` (upstream's compiler starts
+		// the output from `[]` or from a copy of the input).
 		if (this.#tupleChains && Array.isArray(transformed)) {
-			const arr: unknown[] = [...transformed];
+			const arr: unknown[] = this.#allowUnknown
+				? [...transformed]
+				: transformed.slice(0, this.#tupleChains.length);
 			transformed = arr;
 			this.#tupleChains.forEach((chain, i) => {
 				const res = chain._validateWithTransform(

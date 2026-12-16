@@ -154,7 +154,6 @@ describe("rune > the JSON Schema says what the validator does", () => {
 			0,
 			"false",
 			false,
-			"off",
 		]);
 		expect(node(rules.boolean()).type).toBeUndefined();
 		expect(node(rules.boolean({ strict: true }))).toEqual(

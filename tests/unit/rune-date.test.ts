@@ -10,7 +10,7 @@ describe("rune > date", () => {
 	afterEach(() => setDateTransform(null));
 
 	it("parses ISO 8601 and yields a real Date in the output", () => {
-		const s = schema({ at: rules.date() });
+		const s = schema({ at: rules.date({ formats: ["iso8601"] }) });
 		const data = s.validateOrThrow({ at: "2026-06-25T10:00:00Z" });
 		expect(data.at).toBeInstanceOf(Date);
 		expect(data.at.toISOString()).toBe("2026-06-25T10:00:00.000Z");
@@ -56,7 +56,9 @@ describe("rune > date", () => {
 		expect(s.validateResult({ at: "2025-12-31" }).valid).toBe(false);
 		expect(s.validateResult({ at: "2031-01-01" }).valid).toBe(false);
 
-		const future = schema({ at: rules.date().after("today") });
+		const future = schema({
+			at: rules.date({ formats: ["iso8601"] }).after("today"),
+		});
 		const tomorrow = new Date();
 		tomorrow.setDate(tomorrow.getDate() + 1);
 		expect(future.validateResult({ at: tomorrow.toISOString() }).valid).toBe(
@@ -94,8 +96,8 @@ describe("rune > date", () => {
 		});
 		expect(
 			byDefault.validateResult({
-				a: "2026-06-25T08:00:00",
-				b: "2026-06-25T09:00:00",
+				a: "2026-06-25 08:00:00",
+				b: "2026-06-25 09:00:00",
 			}).valid,
 		).toBe(false);
 
@@ -106,8 +108,8 @@ describe("rune > date", () => {
 		});
 		expect(
 			byMinute.validateResult({
-				a: "2026-06-25T08:00:00",
-				b: "2026-06-25T09:00:00",
+				a: "2026-06-25 08:00:00",
+				b: "2026-06-25 09:00:00",
 			}).valid,
 		).toBe(true);
 	});
@@ -134,7 +136,9 @@ describe("rune > date", () => {
 
 	it("maps the output through setDateTransform, after the comparisons ran", () => {
 		setDateTransform((d) => ({ iso: d.toISOString() }));
-		const s = schema({ at: rules.date().after("2026-01-01") });
+		const s = schema({
+			at: rules.date({ formats: ["iso8601"] }).after("2026-01-01"),
+		});
 
 		expect(s.validateOrThrow({ at: "2026-06-25T00:00:00Z" }).at).toEqual({
 			iso: "2026-06-25T00:00:00.000Z",
@@ -203,15 +207,15 @@ describe("rune > date comparison granularity (upstream default)", () => {
 		// DAY, so the same day at any clock time is not after it.
 		const s = schema({ d: rules.date().after("2026-06-25") });
 		// Naive times: the day boundary is the LOCAL one, as with dayjs.
-		expect(s.validateResult({ d: "2026-06-25T18:00:00" }).valid).toBe(false);
-		expect(s.validateResult({ d: "2026-06-26T09:00:00" }).valid).toBe(true);
+		expect(s.validateResult({ d: "2026-06-25 18:00:00" }).valid).toBe(false);
+		expect(s.validateResult({ d: "2026-06-26 09:00:00" }).valid).toBe(true);
 	});
 
 	it("accepts a finer or coarser unit", () => {
 		const bySecond = schema({
-			d: rules.date().after("2026-06-25T08:00:00", { compare: "second" }),
+			d: rules.date().after("2026-06-25 08:00:00", { compare: "second" }),
 		});
-		expect(bySecond.validateResult({ d: "2026-06-25T08:00:01" }).valid).toBe(
+		expect(bySecond.validateResult({ d: "2026-06-25 08:00:01" }).valid).toBe(
 			true,
 		);
 
@@ -232,7 +236,7 @@ describe("rune > date comparison granularity (upstream default)", () => {
 
 	it("equals is day-granular too", () => {
 		const s = schema({ d: rules.date().equals("2026-06-25") });
-		expect(s.validateResult({ d: "2026-06-25T18:30:00" }).valid).toBe(true);
+		expect(s.validateResult({ d: "2026-06-25 18:30:00" }).valid).toBe(true);
 	});
 });
 

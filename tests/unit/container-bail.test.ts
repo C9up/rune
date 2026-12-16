@@ -134,14 +134,14 @@ describe("rune > the other containers", () => {
 		expect(runs).toBe(2);
 	});
 
-	it("a tuple of the wrong length has no position validated", () => {
+	it("a tuple that is not an array has no position validated", () => {
 		const schema = rune.create({
 			pair: rune.tuple([
 				rune.string().use(counted()),
 				rune.string().use(counted()),
 			]),
 		});
-		const result = schema.validateResult({ pair: ["a", "b", "c"] });
+		const result = schema.validateResult({ pair: "ab" });
 		expect(result.errors.map((error) => error.rule)).toEqual(["tuple"]);
 		expect(runs).toBe(0);
 	});

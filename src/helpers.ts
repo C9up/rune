@@ -27,7 +27,11 @@
  *   markup.
  */
 
-import { type DateFormat, parseDateValue } from "./date.js";
+import {
+	type DateFormat,
+	DEFAULT_DATE_FORMATS,
+	parseDateValue,
+} from "./date.js";
 import { E_RUNE_UNSUPPORTED_CARD_PROVIDER } from "./errors.js";
 import {
 	type AlphaOptions,
@@ -173,7 +177,7 @@ export function asNumber(value: unknown): number {
  */
 export function asDate(value: unknown, formats?: DateFormat[]): Date | null {
 	// Same default as the `date()` rule, so the helper and the chain agree.
-	return parseDateValue(value, formats ?? ["iso8601"]);
+	return parseDateValue(value, formats ?? [...DEFAULT_DATE_FORMATS]);
 }
 
 /** One of the values upstream reads as `true`. */
