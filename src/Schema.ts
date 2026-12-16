@@ -1688,6 +1688,7 @@ const SIZED_OWNERS: ReadonlySet<string> = new Set(["array", "record"]);
 const FILE_OWNERS: ReadonlySet<string> = new Set(["file", "nativeFile"]);
 /** The date type prefixes every one of its comparison rules. */
 const DATE_OWNER: ReadonlySet<string> = new Set(["date"]);
+const NUMBER_OWNER: ReadonlySet<string> = new Set(["number"]);
 
 const TYPE_RULE_NAMES: ReadonlySet<string> = new Set([
 	"string",
@@ -1747,7 +1748,7 @@ function messageFieldContext(field: string): MessageFieldContext {
 function defaultTemplate(rule: RuleDef): string {
 	// The catalogue owns the default text; `rule.message` is what a rule with
 	// no catalogue entry (a `.use()` rule, anything a caller built) carries.
-	return defaultMessages[rule.name] ?? rule.message;
+	return defaultMessages[rule.messageKey ?? rule.name] ?? rule.message;
 }
 
 /** Interpolation data for a default template: the field label, then the args. */
@@ -1923,19 +1924,19 @@ function renderNativeMessages(
 	return [...errors]
 		.sort((a, b) => position(a.field) - position(b.field))
 		.map(({ field, rule, message, ruleIndex }) => {
-			const template = defaultMessages[rule];
-			if (template === undefined) return { field, rule, message };
 			// The rule the engine NAMES by position: `min(3).min(5)` failing
 			// on the second bound renders 5, not the first `min` it finds.
 			const rules = fields[field]?.rules;
-			const args =
+			const def =
 				ruleIndex === undefined
-					? rules?.find((candidate) => candidate.name === rule)?.args
-					: rules?.[ruleIndex]?.args;
+					? rules?.find((candidate) => candidate.name === rule)
+					: rules?.[ruleIndex];
+			const template = defaultMessages[def?.messageKey ?? rule];
+			if (template === undefined) return { field, rule, message };
 			return {
 				field,
 				rule,
-				message: interpolate(template, templateData(field, args)),
+				message: interpolate(template, templateData(field, def?.args)),
 			};
 		});
 }
@@ -2501,6 +2502,11 @@ export interface RuleDef {
 	 */
 	validate: (value: unknown, field: FieldContext) => boolean;
 	message: string;
+	/**
+	 * Catalogue key of the default text when it is not {@link name}: upstream's
+	 * `number().in()` reports the rule `in` with the `number.in` text.
+	 */
+	messageKey?: string;
 	/** Set when `.message()` overrode this rule's default text. */
 	hasCustomMessage?: boolean;
 	/**
@@ -3576,9 +3582,12 @@ export class RuleChain<Output = unknown> {
 	/** Minimum upload size (upstream `nativeFile().minSize()`). */
 	minSize(size: number | string): this {
 		const min = parseByteSize(size);
+		const name = this.#namespaced("minSize", FILE_OWNERS);
 		this.#pushRule({
-			name: this.#namespaced("minSize", FILE_OWNERS),
-			args: { size },
+			name,
+			// upstream's `nativeFile.minSize` text reads `{{ min }}` bytes; rune's
+			// own `file.minSize` reads the size as written (`"2mb"`).
+			args: name === "nativeFile.minSize" ? { min } : { size },
 			validate: (v) => isFileLike(v) && v.size >= min,
 			message: `Must be at least ${size} in size`,
 		});
@@ -3588,9 +3597,11 @@ export class RuleChain<Output = unknown> {
 	/** Maximum upload size (upstream `nativeFile().maxSize()`). */
 	maxSize(size: number | string): this {
 		const max = parseByteSize(size);
+		const name = this.#namespaced("maxSize", FILE_OWNERS);
 		this.#pushRule({
-			name: this.#namespaced("maxSize", FILE_OWNERS),
-			args: { size },
+			name,
+			// As minSize: `{{ max }}` bytes for upstream's text.
+			args: name === "nativeFile.maxSize" ? { max } : { size },
 			validate: (v) => isFileLike(v) && v.size <= max,
 			message: `Must be at most ${size} in size`,
 		});
@@ -4493,6 +4504,7 @@ export class RuleChain<Output = unknown> {
 		const resolve = allowedValuesResolver(values);
 		this.#pushRule({
 			name: "in",
+			messageKey: this.#namespaced("in", NUMBER_OWNER),
 			args: typeof values === "function" ? {} : { values: [...values] },
 			// A callback list is computed per call — the native engine only ever
 			// sees a static array, so it must not run this rule.
