@@ -31,6 +31,7 @@ import {
 	E_RUNE_NO_TYPE_RULE,
 	E_RUNE_NOT_AN_OBJECT,
 	E_RUNE_PARTIAL_NOT_APPLICABLE,
+	E_RUNE_UNSUPPORTED_CARD_PROVIDER,
 	E_RUNE_UNSUPPORTED_COUNTRY,
 	E_RUNE_UNSUPPORTED_JSON_SCHEMA_TARGET,
 	E_RUNE_UNSUPPORTED_LOCALE,
@@ -39,6 +40,7 @@ import {
 import {
 	type AlphaOptions,
 	alphaPattern,
+	type CreditCardOptions,
 	type EmailOptions,
 	escapeHtml,
 	isAscii,
@@ -60,6 +62,7 @@ import {
 	type NormalizeUrlOptions,
 	normalizeEmail,
 	normalizeUrl,
+	SUPPORTED_CARD_PROVIDERS,
 	SUPPORTED_MOBILE_LOCALES,
 	SUPPORTED_PASSPORTS,
 	SUPPORTED_POSTAL_CODES,
@@ -68,7 +71,14 @@ import {
 	type UrlOptions,
 	type VatOptions,
 } from "./formats.js";
-import { asBoolean, exists, getNestedValue, isMissing } from "./helpers.js";
+import {
+	asBoolean,
+	exists,
+	getNestedValue,
+	isCreditCard as isCardNumber,
+	isMissing,
+	isUUID,
+} from "./helpers.js";
 import type {
 	MessageFieldContext,
 	MessagesProviderContract,
@@ -2498,6 +2508,32 @@ export interface RuleDef {
 	toJSONSchema?: JsonSchemaModifier;
 }
 
+/**
+ * Whether `value` is a card number of one of `providers` (any issuer when the
+ * list is empty). A provider without a pattern RAISES, as validator.js throws.
+ */
+function matchesCreditCard(
+	value: string,
+	providers: readonly string[],
+): boolean {
+	if (providers.length === 0) return isCardNumber(value);
+	return providers.some((provider) => isCardNumber(value, { provider }));
+}
+
+/** Upstream's `creditCard` report args: `providersList` is "credit" for any issuer. */
+function creditCardArgs(providers: readonly string[]): Record<string, unknown> {
+	return providers.length === 0
+		? { providersList: "credit" }
+		: { providers, providersList: providers.join("/") };
+}
+
+/** The rule's own text, used only where the catalogue has no template. */
+function creditCardMessage(providers: readonly string[]): string {
+	return providers.length === 0
+		? "Must be a valid credit card number"
+		: `Must be a valid ${providers.join("/")} card number`;
+}
+
 /** The comparison operators of `requiredWhen(otherField, operator, value)`. */
 export type RequiredWhenOperator =
 	| "="
@@ -2517,10 +2553,6 @@ type RequiredCondition = (field: FieldContext) => boolean;
 
 /** Phantom brand carrying the inferred output type (never assigned at runtime). */
 declare const OUTPUT: unique symbol;
-
-/** UUID (any version/variant) — identical to the Rust engine's pattern. */
-const UUID_RE =
-	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Rule chain — fluent, phantom-typed validation builder. */
 /**
@@ -3928,7 +3960,9 @@ export class RuleChain<Output = unknown> {
 
 	/**
 	 * Must be a valid UUID, optionally restricted to given versions
-	 * (upstream `uuid({ version: [4] })`, versions 1 through 8).
+	 * (upstream `uuid({ version: [4] })`, versions 1 through 8). Without a
+	 * version this is validator.js `isUUID` "all": version 1-8, RFC variant,
+	 * or the nil / max UUID. The Rust engine carries the same pattern.
 	 */
 	uuid(options?: { version?: number | number[] }): this {
 		const versions =
@@ -3936,15 +3970,13 @@ export class RuleChain<Output = unknown> {
 		this.#pushRule({
 			name: "uuid",
 			args: versions === undefined ? {} : { version: versions },
-			// The Rust engine checks UUID shape only; a version constraint would
-			// be dropped there.
+			// The Rust engine checks the "all" pattern only; a version constraint
+			// would be dropped there.
 			tsOnly: versions !== undefined,
 			validate: (v) => {
-				if (typeof v !== "string" || !UUID_RE.test(v)) return false;
-				if (versions === undefined) return true;
-				// Version nibble: first character of the third group.
-				const version = Number.parseInt(v[14] ?? "", 16);
-				return versions.includes(version);
+				if (typeof v !== "string") return false;
+				if (versions === undefined) return isUUID(v);
+				return versions.some((version) => isUUID(v, version));
 			},
 			message:
 				versions === undefined
@@ -3973,7 +4005,7 @@ export class RuleChain<Output = unknown> {
 		);
 	}
 
-	/** Must be a CSS hex colour code, with or without the leading `#`. */
+	/** Must be a CSS hex colour code with its leading `#` (upstream `isHexColor`). */
 	hexCode(): this {
 		return this.#stringRule("hexCode", isHexCode, "Must be a valid hex code");
 	}
@@ -3991,16 +4023,52 @@ export class RuleChain<Output = unknown> {
 		);
 	}
 
-	/** Must pass the Luhn checksum (upstream `creditCard`). */
-	creditCard(): this {
+	/**
+	 * Must be a card number (upstream `creditCard`): an issuer pattern and the
+	 * Luhn checksum. `provider` narrows the issuers; a callback resolves it per
+	 * payload. An unknown provider RAISES rather than accepting the value.
+	 */
+	creditCard(
+		options?:
+			| CreditCardOptions
+			| ((field: FieldContext) => CreditCardOptions | undefined),
+	): this {
+		if (typeof options === "function") {
+			this.#pushUse({
+				__rune: "rule",
+				run: (value, field) => {
+					if (typeof value !== "string") return;
+					const providers = options(field)?.provider ?? [];
+					if (!matchesCreditCard(value, providers)) {
+						field.report(
+							creditCardMessage(providers),
+							"creditCard",
+							field,
+							creditCardArgs(providers),
+						);
+					}
+				},
+			});
+			return this;
+		}
+		const providers = options?.provider ?? [];
+		for (const provider of providers) {
+			if (isCreditCard("", provider) === null) {
+				throw new E_RUNE_UNSUPPORTED_CARD_PROVIDER(
+					provider,
+					SUPPORTED_CARD_PROVIDERS,
+				);
+			}
+		}
 		return this.#stringRule(
 			"creditCard",
-			isCreditCard,
-			"Must be a valid credit card number",
+			(v) => matchesCreditCard(v, providers),
+			creditCardMessage(providers),
+			creditCardArgs(providers),
 		);
 	}
 
-	/** Must be an IBAN passing the ISO 13616 mod-97 check. */
+	/** Must be an IBAN: its country's pattern, then the ISO 13616 mod-97 check. */
 	iban(): this {
 		return this.#stringRule("iban", isIban, "Must be a valid IBAN");
 	}

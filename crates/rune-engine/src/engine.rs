@@ -8,9 +8,14 @@ use std::sync::LazyLock;
 static EMAIL_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[^\s@]+@[^\s@]+\.[^\s@]+$").unwrap());
 
-/// UUID regex — case-insensitive, matches the TS `UUID_RE` exactly.
+/// UUID regex — validator.js `isUUID` "all", the pattern the TS `uuid()` rule
+/// applies through `helpers.isUUID`: version 1-8, RFC variant, or the nil /
+/// max UUID. Case-insensitive.
 static UUID_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").unwrap()
+    Regex::new(
+        r"(?i)^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+    )
+    .unwrap()
 });
 
 /// JavaScript's `Number(string)`, for the spellings a body can carry.
@@ -593,6 +598,27 @@ mod tests {
         data: serde_json::Value,
     ) -> ValidationRequest {
         ValidationRequest { schema, data }
+    }
+
+    #[test]
+    fn uuid_pattern_is_validator_js_all() {
+        for good in [
+            "123e4567-e89b-42d3-a456-426614174000",
+            "123E4567-E89B-82D3-B456-426614174000",
+            "00000000-0000-0000-0000-000000000000",
+            "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF",
+        ] {
+            assert!(UUID_RE.is_match(good), "{good}");
+        }
+        for bad in [
+            // Version 0, version 9, variant nibble 0 or c.
+            "00000000-0000-0000-0000-000000000001",
+            "123e4567-e89b-92d3-a456-426614174000",
+            "123e4567-e89b-42d3-0456-426614174000",
+            "123e4567-e89b-42d3-c456-426614174000",
+        ] {
+            assert!(!UUID_RE.is_match(bad), "{bad}");
+        }
     }
 
     #[test]

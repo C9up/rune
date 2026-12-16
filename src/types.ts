@@ -12,6 +12,8 @@
 export type { DateFormat } from "./date.js";
 export type {
 	AlphaOptions,
+	CreditCardOptions,
+	CreditCardProvider,
 	EmailOptions,
 	NormalizeEmailOptions,
 	NormalizeUrlOptions,

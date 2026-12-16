@@ -49,6 +49,17 @@ const CASES: ReadonlyArray<
 	["maxLength", rules.string().maxLength(3), "abcdef"],
 	["fixedLength", rules.string().fixedLength(4), "abc"],
 	["uuid", rules.string().uuid(), "not-a-uuid"],
+	// Version 0: right shape, refused by validator.js `isUUID` on both paths.
+	[
+		"uuid version",
+		rules.string().uuid(),
+		"00000000-0000-0000-0000-000000000001",
+	],
+	[
+		"uuid variant",
+		rules.string().uuid(),
+		"123e4567-e89b-42d3-c456-426614174000",
+	],
 	["alpha", rules.string().alpha(), "abc123"],
 	["alphaNumeric", rules.string().alphaNumeric(), "abc-123"],
 	["startsWith", rules.string().startsWith("ab"), "xyz"],

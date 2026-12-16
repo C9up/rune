@@ -10,13 +10,16 @@
  */
 
 import {
+	CARD_ISSUERS,
+	IBAN_PATTERNS,
 	MOBILE_LOCALES,
 	PASSPORTS,
 	POSTAL_CODES,
 	VAT_RULES,
 } from "./tables.js";
 
-const HEX_RE = /^#?(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+/** The `#` is required, as upstream's `helpers.isHexColor` requires it. */
+const HEX_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const ULID_RE = /^[0-7][0-9ABCDEFGHJKMNPQRSTVWXYZ]{25}$/i;
 const JWT_RE = /^[\w-]+\.[\w-]+\.[\w-]*$/;
 const IPV4_RE =
@@ -63,10 +66,27 @@ export function isIpAddress(v: string, version?: 4 | 6): boolean {
 	return IPV4_RE.test(v) || isIpV6(v);
 }
 
-/** Luhn checksum — the digits-only part of card validation. */
-export function isCreditCard(v: string): boolean {
-	const digits = v.replace(/[ -]/g, "");
-	if (!/^\d{12,19}$/.test(digits)) return false;
+/** Card issuers {@link isCreditCard} accepts as a `provider`. */
+export const SUPPORTED_CARD_PROVIDERS = Object.keys(CARD_ISSUERS);
+
+/** A card issuer `creditCard({ provider })` knows (upstream's list). */
+export type CreditCardProvider =
+	| "amex"
+	| "dinersclub"
+	| "discover"
+	| "jcb"
+	| "mastercard"
+	| "unionpay"
+	| "visa";
+
+/** Options accepted by `creditCard()` (upstream `CreditCardOptions`). */
+export interface CreditCardOptions {
+	/** The issuers accepted; empty means any issuer. */
+	provider: CreditCardProvider[];
+}
+
+/** validator.js `isLuhnNumber`, on a digits-only string. */
+function passesLuhn(digits: string): boolean {
 	let sum = 0;
 	let double = false;
 	for (let i = digits.length - 1; i >= 0; i--) {
@@ -81,14 +101,36 @@ export function isCreditCard(v: string): boolean {
 	return sum % 10 === 0;
 }
 
-/** IBAN mod-97 check (ISO 13616), computed digit by digit to avoid BigInt. */
+/**
+ * validator.js `isCreditCard`: the number, spaces and hyphens removed, must
+ * match an issuer pattern (the given `provider`, or any issuer) and pass Luhn.
+ * `null` for a provider rune has no pattern for, so the caller can fail loudly.
+ */
+export function isCreditCard(v: string, provider?: string): boolean | null {
+	const digits = v.replace(/[- ]+/g, "");
+	if (provider !== undefined) {
+		const pattern = CARD_ISSUERS[provider.toLowerCase()];
+		if (pattern === undefined) return null;
+		if (!pattern.test(digits)) return false;
+	} else if (!Object.values(CARD_ISSUERS).some((p) => p.test(digits))) {
+		return false;
+	}
+	return passesLuhn(digits);
+}
+
+/**
+ * validator.js `isIBAN`: spaces and hyphens removed, the number must match its
+ * country's pattern (a country missing from the table is refused), then pass
+ * the ISO 13616 mod-97 check, computed digit by digit to avoid BigInt.
+ */
 export function isIban(v: string): boolean {
-	const s = v.replace(/\s/g, "").toUpperCase();
-	if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(s)) return false;
+	const s = v.replace(/[\s-]+/g, "").toUpperCase();
+	const pattern = IBAN_PATTERNS[s.slice(0, 2)];
+	if (pattern === undefined || !pattern.test(s)) return false;
 	const rearranged = s.slice(4) + s.slice(0, 4);
 	let remainder = 0;
 	for (const ch of rearranged) {
-		const chunk = /\d/.test(ch) ? ch : String(ch.charCodeAt(0) - 55); // A→10 … Z→35
+		const chunk = /\d/.test(ch) ? ch : String(ch.charCodeAt(0) - 55); // A=10 .. Z=35
 		for (const digit of chunk) {
 			remainder = (remainder * 10 + (digit.charCodeAt(0) - 48)) % 97;
 		}
@@ -96,19 +138,26 @@ export function isIban(v: string): boolean {
 	return remainder === 1;
 }
 
-/** `"lat,lng"` within the valid ranges. */
+/** validator.js `isLatLong` latitude: decimal only, with an optional `(`. */
+const LATITUDE_RE = /^\(?[+-]?(90(\.0+)?|[1-8]?\d(\.\d+)?)$/;
+/** validator.js `isLatLong` longitude: one optional leading space, optional `)`. */
+const LONGITUDE_RE =
+	/^\s?[+-]?(180(\.0+)?|1[0-7]\d(\.\d+)?|\d{1,2}(\.\d+)?)\)?$/;
+
+/**
+ * validator.js `isLatLong` (no DMS): `"lat,long"`, decimal numbers in range,
+ * and a `(` only together with its `)`.
+ *
+ * NAMED DEVIATION: exactly one comma. validator.js splits on `,` and reads the
+ * first two parts only, so `"1,2,anything"` passes there; a coordinates field
+ * that carries trailing text past the pair is refused here.
+ */
 export function isCoordinates(v: string): boolean {
 	const parts = v.split(",");
 	if (parts.length !== 2) return false;
-	const [latRaw, lngRaw] = parts;
-	if (latRaw === undefined || lngRaw === undefined) return false;
-	// `(12.34, 56.78)` is the shape a map widget hands back, and the reference
-	// admits it — its latitude pattern allows a leading `(` and its longitude
-	// pattern a trailing `)`, each independently of the other.
-	const lat = Number(latRaw.trim().replace(/^\(/, ""));
-	const lng = Number(lngRaw.trim().replace(/\)$/, ""));
-	if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
-	return lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
+	const [lat = "", lng = ""] = parts;
+	if (lat.startsWith("(") !== lng.endsWith(")")) return false;
+	return LATITUDE_RE.test(lat) && LONGITUDE_RE.test(lng);
 }
 
 /** Country codes rune can check postal codes for. */

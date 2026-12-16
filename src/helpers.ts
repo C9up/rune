@@ -28,6 +28,7 @@
  */
 
 import { type DateFormat, parseDateValue } from "./date.js";
+import { E_RUNE_UNSUPPORTED_CARD_PROVIDER } from "./errors.js";
 import {
 	type AlphaOptions,
 	alphaPattern,
@@ -45,6 +46,7 @@ import {
 	isUlid,
 	isUrlWithOptions,
 	isVat,
+	SUPPORTED_CARD_PROVIDERS,
 	SUPPORTED_MOBILE_LOCALES,
 	SUPPORTED_PASSPORTS,
 	SUPPORTED_POSTAL_CODES,
@@ -288,7 +290,6 @@ export function isUUID(value: string, version?: number | string): boolean {
 
 /** A `#`-prefixed hex colour. The `#` is required, as upstream requires it. */
 export function isHexColor(value: string): boolean {
-	if (!value.startsWith("#")) return false;
 	return isHexCode(value);
 }
 
@@ -311,9 +312,23 @@ export function isIBAN(value: string): boolean {
 	return isIban(value);
 }
 
-/** A credit-card number, Luhn included. */
-export function isCreditCard(value: string): boolean {
-	return isCreditCardFormat(value);
+/**
+ * A credit-card number: an issuer pattern (`provider`, or any issuer) and the
+ * Luhn checksum. An unknown provider throws, as validator.js throws.
+ */
+export function isCreditCard(
+	value: string,
+	options?: { provider?: string },
+): boolean {
+	const provider = options?.provider || undefined;
+	const verdict = isCreditCardFormat(value, provider);
+	if (verdict === null) {
+		throw new E_RUNE_UNSUPPORTED_CARD_PROVIDER(
+			String(provider),
+			SUPPORTED_CARD_PROVIDERS,
+		);
+	}
+	return verdict;
 }
 
 /** An IP address. Pass `4` or `6` to demand one family. */

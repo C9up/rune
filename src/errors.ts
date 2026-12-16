@@ -159,6 +159,16 @@ export class E_RUNE_UNSUPPORTED_COUNTRY extends Exception {
 	}
 }
 
+/** `creditCard({ provider })` was given an issuer it has no pattern for. */
+export class E_RUNE_UNSUPPORTED_CARD_PROVIDER extends Exception {
+	static override code = "E_RUNE_UNSUPPORTED_CARD_PROVIDER";
+
+	constructor(provider: string, supported: readonly string[]) {
+		super(`creditCard(): no pattern for provider '${provider}'.`);
+		this.help = `Supported: ${supported.join(", ")}.`;
+	}
+}
+
 /** `use()` or `useAsync()` was given a rule factory instead of a compiled rule. */
 export class E_RUNE_INVALID_RULE extends Exception {
 	static override code = "E_RUNE_INVALID_RULE";

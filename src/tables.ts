@@ -1,8 +1,8 @@
 /**
  * Per-locale format tables.
  *
- * upstream delegates postal codes, mobile numbering plans, passport numbers and
- * VAT numbers to `validator.js`. rune has zero runtime dependencies, so the
+ * upstream delegates postal codes, mobile numbering plans, passport numbers,
+ * VAT numbers, IBANs and card issuers to `validator.js`. rune has zero runtime dependencies, so the
  * tables are transcribed here from validator.js 13.15.35 rather than pulled in
  * as a dependency — same patterns, same coverage, no install.
  *
@@ -544,4 +544,114 @@ export const VAT_RULES: Record<
 	UY: { pattern: /^(UY)?\d{12}$/ },
 	VE: { pattern: /^(VE)?[J,G,V,E]{1}-(\d{9}|(\d{8}-\d{1}))$/ },
 	GR: { pattern: /^(GR)?\d{9}$/, legacy: /^(?:EL|GR)\d{9}$/i },
+};
+
+/**
+ * IBAN patterns, keyed by the ISO 3166-1 alpha-2 code that opens the number.
+ * The pattern covers the whole IBAN (country, check digits, BBAN) after spaces
+ * and hyphens are stripped; a country missing here is refused.
+ */
+export const IBAN_PATTERNS: Record<string, RegExp> = {
+	AD: /^(AD[0-9]{2})\d{8}[A-Z0-9]{12}$/,
+	AE: /^(AE[0-9]{2})\d{3}\d{16}$/,
+	AL: /^(AL[0-9]{2})\d{8}[A-Z0-9]{16}$/,
+	AT: /^(AT[0-9]{2})\d{16}$/,
+	AZ: /^(AZ[0-9]{2})[A-Z0-9]{4}\d{20}$/,
+	BA: /^(BA[0-9]{2})\d{16}$/,
+	BE: /^(BE[0-9]{2})\d{12}$/,
+	BG: /^(BG[0-9]{2})[A-Z]{4}\d{6}[A-Z0-9]{8}$/,
+	BH: /^(BH[0-9]{2})[A-Z]{4}[A-Z0-9]{14}$/,
+	BR: /^(BR[0-9]{2})\d{23}[A-Z]{1}[A-Z0-9]{1}$/,
+	BY: /^(BY[0-9]{2})[A-Z0-9]{4}\d{20}$/,
+	CH: /^(CH[0-9]{2})\d{5}[A-Z0-9]{12}$/,
+	CR: /^(CR[0-9]{2})\d{18}$/,
+	CY: /^(CY[0-9]{2})\d{8}[A-Z0-9]{16}$/,
+	CZ: /^(CZ[0-9]{2})\d{20}$/,
+	DE: /^(DE[0-9]{2})\d{18}$/,
+	DK: /^(DK[0-9]{2})\d{14}$/,
+	DO: /^(DO[0-9]{2})[A-Z]{4}\d{20}$/,
+	DZ: /^(DZ\d{24})$/,
+	EE: /^(EE[0-9]{2})\d{16}$/,
+	EG: /^(EG[0-9]{2})\d{25}$/,
+	ES: /^(ES[0-9]{2})\d{20}$/,
+	FI: /^(FI[0-9]{2})\d{14}$/,
+	FO: /^(FO[0-9]{2})\d{14}$/,
+	FR: /^(FR[0-9]{2})\d{10}[A-Z0-9]{11}\d{2}$/,
+	GB: /^(GB[0-9]{2})[A-Z]{4}\d{14}$/,
+	GE: /^(GE[0-9]{2})[A-Z0-9]{2}\d{16}$/,
+	GI: /^(GI[0-9]{2})[A-Z]{4}[A-Z0-9]{15}$/,
+	GL: /^(GL[0-9]{2})\d{14}$/,
+	GR: /^(GR[0-9]{2})\d{7}[A-Z0-9]{16}$/,
+	GT: /^(GT[0-9]{2})[A-Z0-9]{4}[A-Z0-9]{20}$/,
+	HR: /^(HR[0-9]{2})\d{17}$/,
+	HU: /^(HU[0-9]{2})\d{24}$/,
+	IE: /^(IE[0-9]{2})[A-Z]{4}\d{14}$/,
+	IL: /^(IL[0-9]{2})\d{19}$/,
+	IQ: /^(IQ[0-9]{2})[A-Z]{4}\d{15}$/,
+	IR: /^(IR[0-9]{2})\d{22}$/,
+	IS: /^(IS[0-9]{2})\d{22}$/,
+	IT: /^(IT[0-9]{2})[A-Z]{1}\d{10}[A-Z0-9]{12}$/,
+	JO: /^(JO[0-9]{2})[A-Z]{4}\d{22}$/,
+	KW: /^(KW[0-9]{2})[A-Z]{4}[A-Z0-9]{22}$/,
+	KZ: /^(KZ[0-9]{2})\d{3}[A-Z0-9]{13}$/,
+	LB: /^(LB[0-9]{2})\d{4}[A-Z0-9]{20}$/,
+	LC: /^(LC[0-9]{2})[A-Z]{4}[A-Z0-9]{24}$/,
+	LI: /^(LI[0-9]{2})\d{5}[A-Z0-9]{12}$/,
+	LT: /^(LT[0-9]{2})\d{16}$/,
+	LU: /^(LU[0-9]{2})\d{3}[A-Z0-9]{13}$/,
+	LV: /^(LV[0-9]{2})[A-Z]{4}[A-Z0-9]{13}$/,
+	MA: /^(MA[0-9]{26})$/,
+	MC: /^(MC[0-9]{2})\d{10}[A-Z0-9]{11}\d{2}$/,
+	MD: /^(MD[0-9]{2})[A-Z0-9]{20}$/,
+	ME: /^(ME[0-9]{2})\d{18}$/,
+	MK: /^(MK[0-9]{2})\d{3}[A-Z0-9]{10}\d{2}$/,
+	MR: /^(MR[0-9]{2})\d{23}$/,
+	MT: /^(MT[0-9]{2})[A-Z]{4}\d{5}[A-Z0-9]{18}$/,
+	MU: /^(MU[0-9]{2})[A-Z]{4}\d{19}[A-Z]{3}$/,
+	MZ: /^(MZ[0-9]{2})\d{21}$/,
+	NL: /^(NL[0-9]{2})[A-Z]{4}\d{10}$/,
+	NO: /^(NO[0-9]{2})\d{11}$/,
+	PK: /^(PK[0-9]{2})[A-Z0-9]{4}\d{16}$/,
+	PL: /^(PL[0-9]{2})\d{24}$/,
+	PS: /^(PS[0-9]{2})[A-Z]{4}[A-Z0-9]{21}$/,
+	PT: /^(PT[0-9]{2})\d{21}$/,
+	QA: /^(QA[0-9]{2})[A-Z]{4}[A-Z0-9]{21}$/,
+	RO: /^(RO[0-9]{2})[A-Z]{4}[A-Z0-9]{16}$/,
+	RS: /^(RS[0-9]{2})\d{18}$/,
+	SA: /^(SA[0-9]{2})\d{2}[A-Z0-9]{18}$/,
+	SC: /^(SC[0-9]{2})[A-Z]{4}\d{20}[A-Z]{3}$/,
+	SE: /^(SE[0-9]{2})\d{20}$/,
+	SI: /^(SI[0-9]{2})\d{15}$/,
+	SK: /^(SK[0-9]{2})\d{20}$/,
+	SM: /^(SM[0-9]{2})[A-Z]{1}\d{10}[A-Z0-9]{12}$/,
+	SV: /^(SV[0-9]{2})[A-Z0-9]{4}\d{20}$/,
+	TL: /^(TL[0-9]{2})\d{19}$/,
+	TN: /^(TN[0-9]{2})\d{20}$/,
+	TR: /^(TR[0-9]{2})\d{5}[A-Z0-9]{17}$/,
+	UA: /^(UA[0-9]{2})\d{6}[A-Z0-9]{19}$/,
+	VA: /^(VA[0-9]{2})\d{18}$/,
+	VG: /^(VG[0-9]{2})[A-Z]{4}\d{16}$/,
+	XK: /^(XK[0-9]{2})\d{16}$/,
+};
+
+/**
+ * Card-number patterns per issuer, matched against the number with spaces and
+ * hyphens removed. The Luhn checksum is checked on top of the pattern.
+ *
+ * NAMED DEVIATION on `mastercard`: validator.js writes
+ * `/^5[1-5][0-9]{2}|(222[1-9]|...|2720)[0-9]{12}$/`, an alternation with no
+ * group around it, so its first branch is anchored at the start only (any
+ * digit string opening with 51-55, of any length, passes) and its second at
+ * the end only. The group is added here, so a Mastercard number is the 16
+ * digits the issuer ranges describe and nothing longer.
+ */
+export const CARD_ISSUERS: Record<string, RegExp> = {
+	amex: /^3[47][0-9]{13}$/,
+	dinersclub: /^3(?:0[0-5]|[68][0-9])[0-9]{11}$/,
+	discover: /^6(?:011|5[0-9][0-9])[0-9]{12,15}$/,
+	jcb: /^(?:2131|1800|35\d{3})\d{11}$/,
+	mastercard:
+		/^(?:5[1-5][0-9]{2}|222[1-9]|22[3-9][0-9]|2[3-6][0-9]{2}|27[01][0-9]|2720)[0-9]{12}$/,
+	unionpay: /^(6[27][0-9]{14}|^(81[0-9]{14,17}))$/,
+	visa: /^(?:4[0-9]{12})(?:[0-9]{3,6})?$/,
 };

@@ -204,8 +204,8 @@ describe("rune > the small format checks", () => {
 	it("reads a hex colour in both lengths", () => {
 		expect(isHexCode("#fff")).toBe(true);
 		expect(isHexCode("#ffffff")).toBe(true);
-		// The hash is optional, as it is in the rule this mirrors.
-		expect(isHexCode("fff")).toBe(true);
+		// The hash is required, as upstream's `helpers.isHexColor` requires it.
+		expect(isHexCode("fff")).toBe(false);
 		expect(isHexCode("#gggggg")).toBe(false);
 	});
 
