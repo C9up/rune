@@ -4934,12 +4934,25 @@ export class RuleChain<Output = unknown> {
 		this.#lastRule = { kind: "reporting", ref: rule };
 	}
 
-	/** Whether the field is required given the surrounding data (conditionals). */
-	#isRequired(ctx: RunContext): boolean {
-		if (this.#requiredConditions.length === 0) return true;
-		return this.#requiredConditions.some((cond) =>
-			evalRequiredCondition(cond, ctx),
-		);
+	/**
+	 * Whether an absent value (`undefined` or `null`) is reported `required`.
+	 *
+	 * With a `requiredIf*`/`requiredWhen` condition, the condition alone
+	 * decides: upstream registers each one as an implicit rule that reports
+	 * `required` when `!field.isDefined` and the condition holds, whatever
+	 * `optional()` or `nullable()` say. Its documented idiom is
+	 * `.optional().requiredIfExists('x')`, so letting `optional()` win made
+	 * that schema never require the field. When no condition holds, the
+	 * absent value is accepted (a condition means "required only when").
+	 */
+	#isAbsenceRefused(value: null | undefined, ctx: RunContext): boolean {
+		if (this.#requiredConditions.length > 0) {
+			return this.#requiredConditions.some((cond) =>
+				evalRequiredCondition(cond, ctx),
+			);
+		}
+		if (this.#isOptional) return false;
+		return !(value === null && this.#isNullable);
 	}
 
 	/**
@@ -4980,34 +4993,20 @@ export class RuleChain<Output = unknown> {
 		// After `parse()`, before the optional/nullable decision — upstream's order.
 		value = emptyStringAsNull(value);
 
-		if (value === undefined) {
-			if (this.#isOptional || !this.#isRequired(ctx)) {
-				// Implicit rules are precisely the ones that must see an absent value.
+		if (value === undefined || value === null) {
+			if (this.#isAbsenceRefused(value, ctx)) {
 				return {
-					errors: this.#runImplicitRules(field, value, ctx, pending),
+					errors: [this.#requiredError(field, ctx)],
 					transformed: value,
 				};
 			}
-			return { errors: [this.#requiredError(field, ctx)], transformed: value };
-		}
-		if (value === null) {
-			// upstream split, now matched exactly: `nullable()` accepts null AND keeps
-			// it in the output; `optional()` accepts null but DROPS the key. rune
-			// used to keep null in both cases, so an optional field silently added
-			// `key: null` to a payload upstream would have left without the key.
-			if (this.#isNullable) {
-				return {
-					errors: this.#runImplicitRules(field, value, ctx, pending),
-					transformed: value,
-				};
-			}
-			if (this.#isOptional || !this.#isRequired(ctx)) {
-				return {
-					errors: this.#runImplicitRules(field, value, ctx, pending),
-					transformed: undefined,
-				};
-			}
-			return { errors: [this.#requiredError(field, ctx)], transformed: value };
+			// upstream split, matched exactly: `nullable()` accepts null AND keeps
+			// it in the output; `optional()` accepts null but DROPS the key.
+			// Implicit rules are precisely the ones that must see an absent value.
+			return {
+				errors: this.#runImplicitRules(field, value, ctx, pending),
+				transformed: value === null && this.#isNullable ? null : undefined,
+			};
 		}
 
 		// 0b. Coerce before the type rules — a coerced value is the validated value.
