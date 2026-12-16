@@ -43,6 +43,7 @@ export type {
 	Infer,
 	JsonSchemaModifier,
 	ParseContext,
+	RequiredWhenOperator,
 	RuleChain,
 	RuleDef,
 	RuleValidator,

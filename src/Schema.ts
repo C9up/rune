@@ -68,7 +68,7 @@ import {
 	type UrlOptions,
 	type VatOptions,
 } from "./formats.js";
-import { asBoolean } from "./helpers.js";
+import { asBoolean, exists, getNestedValue, isMissing } from "./helpers.js";
 import type {
 	MessageFieldContext,
 	MessagesProviderContract,
@@ -2498,13 +2498,22 @@ export interface RuleDef {
 	toJSONSchema?: JsonSchemaModifier;
 }
 
-/** A conditional-required condition (upstream `requiredWhen` family). */
-interface RequiredCondition {
-	kind: "exists" | "missing" | "when";
-	otherField: string;
-	operator?: "=" | "!=" | ">" | "<" | ">=" | "<=" | "in" | "notIn";
-	value?: unknown;
-}
+/** The comparison operators of `requiredWhen(otherField, operator, value)`. */
+export type RequiredWhenOperator =
+	| "="
+	| "!="
+	| ">"
+	| "<"
+	| ">="
+	| "<="
+	| "in"
+	| "notIn";
+
+/**
+ * A conditional-required condition (upstream `requiredWhen` family): true
+ * when the field must be present.
+ */
+type RequiredCondition = (field: FieldContext) => boolean;
 
 /** Phantom brand carrying the inferred output type (never assigned at runtime). */
 declare const OUTPUT: unique symbol;
@@ -3133,7 +3142,10 @@ export class RuleChain<Output = unknown> {
 		this.#pushUse({
 			__rune: "rule",
 			run: (value, field) => {
-				const other = parseDateValue(readSibling(field, otherField), formats);
+				const other = parseDateValue(
+					getNestedValue(otherField, field),
+					formats,
+				);
 				if (!(value instanceof Date) || other === null) {
 					field.report(
 						`Cannot compare with ${otherField}`,
@@ -4129,7 +4141,8 @@ export class RuleChain<Output = unknown> {
 	}
 
 	/**
-	 * Must differ from a sibling field (upstream `notSameAs`). On a `number()`
+	 * Must differ from another field (upstream `notSameAs`); a dotted name is
+	 * read from the root of the payload. On a `number()`
 	 * or `boolean()` chain the sibling is coerced like the field before the
 	 * two are compared.
 	 */
@@ -4139,7 +4152,7 @@ export class RuleChain<Output = unknown> {
 		this.#pushUse({
 			__rune: "rule",
 			run: (value, field) => {
-				const other = this.#coerced(readSibling(field, otherField));
+				const other = this.#coerced(getNestedValue(otherField, field));
 				if (formats !== null && value instanceof Date) {
 					const parsed = parseDateValue(other, formats);
 					if (parsed !== null && parsed.getTime() === value.getTime()) {
@@ -4499,7 +4512,8 @@ export class RuleChain<Output = unknown> {
 	}
 
 	/**
-	 * Must equal a sibling field (upstream `sameAs`). Cross-field → TS-only. On
+	 * Must equal another field (upstream `sameAs`); a dotted name is read from
+	 * the root of the payload. Cross-field → TS-only. On
 	 * a `number()` or `boolean()` chain the sibling is coerced like the field
 	 * before the two are compared.
 	 */
@@ -4509,7 +4523,7 @@ export class RuleChain<Output = unknown> {
 		this.#pushUse({
 			__rune: "rule",
 			run: (value, field) => {
-				const other = this.#coerced(readSibling(field, otherField));
+				const other = this.#coerced(getNestedValue(otherField, field));
 				// On a date chain the value is a parsed `Date` and the sibling is
 				// still raw, so `!==` would compare a Date to a string and always
 				// fail. Compare instants instead.
@@ -4573,30 +4587,72 @@ export class RuleChain<Output = unknown> {
 		return value;
 	}
 
-	/** Required only when `otherField` is present (non-null) — else optional. */
-	requiredIfExists(otherField: string): this {
-		this.#requiredConditions.push({ kind: "exists", otherField });
+	/**
+	 * Required when every one of `fields` is present (not `undefined`, not
+	 * `null`), else optional (upstream `requiredIfExists`). A dotted name
+	 * (`'address.city'`) is read from the root of the payload, a bare name
+	 * from the parent, as upstream's `helpers.getNestedValue`.
+	 */
+	requiredIfExists(fields: string | readonly string[]): this {
+		const names = typeof fields === "string" ? [fields] : [...fields];
+		this.#requiredConditions.push((field) =>
+			names.every((name) => exists(getNestedValue(name, field))),
+		);
 		return this;
 	}
 
-	/** Required only when `otherField` is absent/null — else optional. */
-	requiredIfMissing(otherField: string): this {
-		this.#requiredConditions.push({ kind: "missing", otherField });
+	/** Required when any one of `fields` is present (upstream `requiredIfAnyExists`). */
+	requiredIfAnyExists(fields: readonly string[]): this {
+		const names = [...fields];
+		this.#requiredConditions.push((field) =>
+			names.some((name) => exists(getNestedValue(name, field))),
+		);
 		return this;
 	}
 
-	/** Required only when `otherField <op> value` holds — else optional. */
+	/**
+	 * Required when every one of `fields` is absent or `null`, else optional
+	 * (upstream `requiredIfMissing`).
+	 */
+	requiredIfMissing(fields: string | readonly string[]): this {
+		const names = typeof fields === "string" ? [fields] : [...fields];
+		this.#requiredConditions.push((field) =>
+			names.every((name) => isMissing(getNestedValue(name, field))),
+		);
+		return this;
+	}
+
+	/** Required when any one of `fields` is absent or `null` (upstream `requiredIfAnyMissing`). */
+	requiredIfAnyMissing(fields: readonly string[]): this {
+		const names = [...fields];
+		this.#requiredConditions.push((field) =>
+			names.some((name) => isMissing(getNestedValue(name, field))),
+		);
+		return this;
+	}
+
+	/**
+	 * Required when `otherField <operator> value` holds, or when `checker`
+	 * returns true, else optional (upstream `requiredWhen`).
+	 */
+	requiredWhen(checker: (field: FieldContext) => boolean): this;
 	requiredWhen(
 		otherField: string,
-		operator: RequiredCondition["operator"],
+		operator: RequiredWhenOperator,
 		value: unknown,
+	): this;
+	requiredWhen(
+		otherField: string | ((field: FieldContext) => boolean),
+		operator?: RequiredWhenOperator,
+		value?: unknown,
 	): this {
-		this.#requiredConditions.push({
-			kind: "when",
-			otherField,
-			operator,
-			value,
-		});
+		if (typeof otherField === "function") {
+			this.#requiredConditions.push(otherField);
+			return this;
+		}
+		this.#requiredConditions.push((field) =>
+			compareRequiredWhen(getNestedValue(otherField, field), operator, value),
+		);
 		return this;
 	}
 
@@ -4945,11 +5001,14 @@ export class RuleChain<Output = unknown> {
 	 * that schema never require the field. When no condition holds, the
 	 * absent value is accepted (a condition means "required only when").
 	 */
-	#isAbsenceRefused(value: null | undefined, ctx: RunContext): boolean {
+	#isAbsenceRefused(
+		field: string,
+		value: null | undefined,
+		ctx: RunContext,
+	): boolean {
 		if (this.#requiredConditions.length > 0) {
-			return this.#requiredConditions.some((cond) =>
-				evalRequiredCondition(cond, ctx),
-			);
+			const fieldCtx = this.#makeFieldContext(field, value, ctx, [], () => {});
+			return this.#requiredConditions.some((cond) => cond(fieldCtx));
 		}
 		if (this.#isOptional) return false;
 		return !(value === null && this.#isNullable);
@@ -4994,7 +5053,7 @@ export class RuleChain<Output = unknown> {
 		value = emptyStringAsNull(value);
 
 		if (value === undefined || value === null) {
-			if (this.#isAbsenceRefused(value, ctx)) {
+			if (this.#isAbsenceRefused(field, value, ctx)) {
 				return {
 					errors: [this.#requiredError(field, ctx)],
 					transformed: value,
@@ -5677,43 +5736,45 @@ function distinctKey(value: unknown): unknown {
 		: value;
 }
 
-/** Read a sibling field's value from the immediate parent (object only). */
+/**
+ * Read a sibling field's value from the immediate parent (object only).
+ * Only `confirmed()` uses it: upstream's `confirmed` reads
+ * `field.parent[otherField]`, where `sameAs`, `notSameAs`, the date field
+ * comparisons and the `requiredIf*` family read a dotted name from the root
+ * through `getNestedValue`.
+ */
 function readSibling(field: FieldContext, name: string): unknown {
 	const parent = field.parent;
 	if (Array.isArray(parent)) return undefined;
 	return parent[name];
 }
 
-/** Evaluate whether a `requiredWhen`-family condition makes the field required. */
-function evalRequiredCondition(
-	cond: RequiredCondition,
-	ctx: RunContext,
+/**
+ * Compare the other field's value with `requiredWhen`'s operand, as
+ * upstream's checker does.
+ */
+function compareRequiredWhen(
+	other: unknown,
+	operator: RequiredWhenOperator | undefined,
+	expected: unknown,
 ): boolean {
-	const other = isPlainObject(ctx.parent)
-		? ctx.parent[cond.otherField]
-		: ctx.data[cond.otherField];
-	const present = other !== undefined && other !== null;
-
-	if (cond.kind === "exists") return present;
-	if (cond.kind === "missing") return !present;
-
-	switch (cond.operator) {
+	switch (operator) {
 		case "=":
-			return other === cond.value;
+			return other === expected;
 		case "!=":
-			return other !== cond.value;
+			return other !== expected;
 		case ">":
-			return relational(other, cond.value, (a, b) => a > b);
+			return relational(other, expected, (a, b) => a > b);
 		case "<":
-			return relational(other, cond.value, (a, b) => a < b);
+			return relational(other, expected, (a, b) => a < b);
 		case ">=":
-			return relational(other, cond.value, (a, b) => a >= b);
+			return relational(other, expected, (a, b) => a >= b);
 		case "<=":
-			return relational(other, cond.value, (a, b) => a <= b);
+			return relational(other, expected, (a, b) => a <= b);
 		case "in":
-			return Array.isArray(cond.value) && cond.value.includes(other);
+			return Array.isArray(expected) && expected.includes(other);
 		case "notIn":
-			return Array.isArray(cond.value) && !cond.value.includes(other);
+			return Array.isArray(expected) && !expected.includes(other);
 		default:
 			return false;
 	}
