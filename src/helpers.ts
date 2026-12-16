@@ -52,6 +52,7 @@ import {
 	SUPPORTED_POSTAL_CODES,
 	type UrlOptions,
 } from "./formats.js";
+import { ownValue } from "./own.js";
 
 /**
  * The exact values upstream accepts as `true`. Case-sensitive and short on
@@ -106,12 +107,15 @@ export interface NestedValueField {
 	parent?: unknown;
 }
 
-/** Walk a dotted path, giving up at the first non-object. */
+/**
+ * Walk a dotted path, giving up at the first non-object. Own keys only (see
+ * {@link getNestedValue}).
+ */
 function delve(source: unknown, path: string): unknown {
 	let cursor = source;
 	for (const segment of path.split(".")) {
 		if (typeof cursor !== "object" || cursor === null) return undefined;
-		cursor = Reflect.get(cursor, segment);
+		cursor = ownValue(cursor, segment);
 	}
 	return cursor;
 }
@@ -201,13 +205,18 @@ export function compareValues(
  * Read a value off the field being validated. A DOTTED key walks the whole
  * payload from the root; a bare name reads the immediate PARENT, so a rule
  * inside an array item or a nested object sees its own siblings.
+ *
+ * NAMED DEVIATION (NAPI constraint): only the payload's OWN keys are read.
+ * Upstream's lookup also finds inherited members, so a missing `constructor`
+ * reads as `Object.prototype.constructor`; the Rust engine reads parsed JSON,
+ * which inherits nothing, and the two paths must answer alike.
  */
 export function getNestedValue(key: string, field: NestedValueField): unknown {
 	if (key.indexOf(".") > -1) return delve(field.data, key);
 	if (typeof field.parent !== "object" || field.parent === null) {
 		return undefined;
 	}
-	return Reflect.get(field.parent, key);
+	return ownValue(field.parent, key);
 }
 
 /**

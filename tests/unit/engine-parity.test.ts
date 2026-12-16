@@ -213,3 +213,85 @@ describe("rune > the engine only ever sees the declared fields", () => {
 		expect(sized.validateResult({ list: deep }).valid).toBe(true);
 	});
 });
+
+describe("rune > a field named after an Object.prototype member", () => {
+	/** Both verdicts, with their rules and messages, for one payload. */
+	const bothPaths = (
+		shape: Record<string, RuleChain>,
+		data: Record<string, unknown>,
+	) => {
+		const s = schema(shape);
+		const summary = (result: ReturnType<typeof s.validateResult>) => ({
+			valid: result.valid,
+			errors: result.errors.map(({ field, rule, message }) => ({
+				field,
+				rule,
+				message,
+			})),
+			data: result.valid ? result.data : undefined,
+		});
+		return {
+			native: summary(s.validateResult(data)),
+			typescript: summary(
+				s.validateResult(data, { messagesProvider: forceTypeScript }),
+			),
+		};
+	};
+
+	it("reads a missing `constructor` as missing on both paths", () => {
+		const { native, typescript } = bothPaths(
+			{ constructor: rules.string().optional() },
+			{},
+		);
+		expect(typescript).toEqual(native);
+		expect(native).toEqual({ valid: true, errors: [], data: {} });
+	});
+
+	it("refuses a missing `toString` as required, naming the field", () => {
+		const { native, typescript } = bothPaths({ toString: rules.any() }, {});
+		expect(typescript).toEqual(native);
+		expect(native.errors).toEqual([
+			{
+				field: "toString",
+				rule: "required",
+				message: "The toString field must be defined",
+			},
+		]);
+	});
+
+	it("agrees on `hasOwnProperty` and `valueOf`", () => {
+		const required = bothPaths({ hasOwnProperty: rules.string() }, {});
+		expect(required.typescript).toEqual(required.native);
+		expect(required.native.errors[0]?.message).toBe(
+			"The hasOwnProperty field must be defined",
+		);
+		const optional = bothPaths({ valueOf: rules.number().optional() }, {});
+		expect(optional.typescript).toEqual(optional.native);
+		expect(optional.native.valid).toBe(true);
+	});
+
+	it("never copies the inherited function into a nested output", () => {
+		const s = schema({ o: rules.object({ toString: rules.any().optional() }) });
+		const result = s.validateResult({ o: {} });
+		expect(result.valid && Object.hasOwn(result.data.o, "toString")).toBe(
+			false,
+		);
+	});
+
+	it("does not count an inherited member as an existing other field", () => {
+		const s = schema({
+			a: rules.string().requiredIfExists("constructor"),
+		});
+		expect(s.validateResult({}).valid).toBe(true);
+		expect(s.validateResult({ constructor: "x" }).valid).toBe(false);
+	});
+
+	it("labels a field from own keys of the provider's table", () => {
+		const provider = new SimpleMessagesProvider({});
+		const s = schema({ constructor: rules.string() });
+		expect(
+			s.validateResult({ constructor: 1 }, { messagesProvider: provider })
+				.errors[0]?.message,
+		).toBe("The constructor field must be a string");
+	});
+});

@@ -91,6 +91,7 @@ import {
 	type NativeError,
 	validateNative,
 } from "./native.js";
+import { ownEntry, ownValue } from "./own.js";
 
 export type ValidationMessageParams = Record<string, string | number | boolean>;
 export type ValidationTranslator = (
@@ -1748,7 +1749,9 @@ function messageFieldContext(field: string): MessageFieldContext {
 function defaultTemplate(rule: RuleDef): string {
 	// The catalogue owns the default text; `rule.message` is what a rule with
 	// no catalogue entry (a `.use()` rule, anything a caller built) carries.
-	return defaultMessages[rule.messageKey ?? rule.name] ?? rule.message;
+	return (
+		ownEntry(defaultMessages, rule.messageKey ?? rule.name) ?? rule.message
+	);
 }
 
 /** Interpolation data for a default template: the field label, then the args. */
@@ -1769,7 +1772,7 @@ function templateData(
  * the path's last segment.
  */
 function fieldLabel(field: string): string | number {
-	return defaultFieldLabels[field] ?? fieldNameOf(field);
+	return ownEntry(defaultFieldLabels, field) ?? fieldNameOf(field);
 }
 
 /**
@@ -1823,7 +1826,7 @@ function resolveRuleMessage(
 	// translator, because the set holds the bare names.
 	if (
 		!STANDARD_RULES.has(rule.name) &&
-		defaultMessages[rule.name] === undefined
+		ownEntry(defaultMessages, rule.name) === undefined
 	) {
 		return rendered;
 	}
@@ -1878,7 +1881,7 @@ function resolveReportedMessage(
 	args: Record<string, unknown> | undefined,
 	ctx: RunContext,
 ): string {
-	const template = defaultMessages[rule] ?? rawMessage;
+	const template = ownEntry(defaultMessages, rule) ?? rawMessage;
 	if (ctx.messagesProvider) {
 		return ctx.messagesProvider.getMessage(
 			template,
@@ -1891,7 +1894,7 @@ function resolveReportedMessage(
 	// Only a rule this package ships gets a translation key. A rule a caller
 	// wrote has a name we did not choose, and inventing `validation.<name>` for
 	// it would collide with their own keys.
-	if (defaultMessages[rule] === undefined) {
+	if (ownEntry(defaultMessages, rule) === undefined) {
 		return rendered;
 	}
 	return resolveValidationMessage(
@@ -1931,7 +1934,7 @@ function renderNativeMessages(
 				ruleIndex === undefined
 					? rules?.find((candidate) => candidate.name === rule)
 					: rules?.[ruleIndex];
-			const template = defaultMessages[def?.messageKey ?? rule];
+			const template = ownEntry(defaultMessages, def?.messageKey ?? rule);
 			if (template === undefined) return { field, rule, message };
 			return {
 				field,
@@ -4295,12 +4298,9 @@ export class RuleChain<Output = unknown> {
 					if (!isPlainObject(item)) continue;
 					// upstream skips an item missing the key(s): two absent values are
 					// not a duplicate of each other.
-					if (
-						fieldList.some((k) => item[k] === undefined || item[k] === null)
-					) {
-						continue;
-					}
-					keys.push(JSON.stringify(fieldList.map((k) => distinctKey(item[k]))));
+					const values = fieldList.map((k) => ownValue(item, k));
+					if (values.some((v) => v === undefined || v === null)) continue;
+					keys.push(JSON.stringify(values.map(distinctKey)));
 				}
 				return new Set(keys).size === keys.length;
 			},
@@ -5307,13 +5307,19 @@ export class RuleChain<Output = unknown> {
 				const outputKey = this.#camelCaseKeys
 					? toCamelCaseKey(nestedField)
 					: nestedField;
+				// NAMED DEVIATION (NAPI constraint): a declared field the payload
+				// does not carry is `undefined`, even when its name is an
+				// `Object.prototype` member (`constructor`, `toString`). Upstream's
+				// compiler reads `value[name]` and finds the inherited function;
+				// the Rust engine reads JSON, which inherits nothing, so reading it
+				// here gave the two paths opposite verdicts.
 				const nestedResult = chain._validateWithTransform(
 					childPath(field, nestedField),
-					source[nestedField],
+					ownValue(source, nestedField),
 					{ ...ctx, parent: source },
 					walk,
 					{
-						read: () => obj[outputKey],
+						read: () => ownValue(obj, outputKey),
 						write: (output) => {
 							obj[outputKey] = output;
 						},
@@ -5829,7 +5835,8 @@ function distinctKey(value: unknown): unknown {
 function readSibling(field: FieldContext, name: string): unknown {
 	const parent = field.parent;
 	if (Array.isArray(parent)) return undefined;
-	return parent[name];
+	// Own keys only, as getNestedValue reads them.
+	return ownValue(parent, name);
 }
 
 /**

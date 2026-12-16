@@ -8,6 +8,8 @@
  * conventions behave identically here.
  */
 
+import { ownEntry } from "./own.js";
+
 /** Rule name → message template, e.g. `{ required: 'The {{ field }} is required' }`. */
 export type ValidationMessages = Record<string, string>;
 /** Field path → human label, e.g. `{ 'user.email': 'Email address' }`. */
@@ -114,21 +116,28 @@ export class SimpleMessagesProvider implements MessagesProviderContract {
 		// Three steps, not one: a label keyed by the bare NAME covers every path
 		// that ends in it, so `{ link: 'some link' }` labels `auth.profile.link`
 		// without the caller having to write the whole path out.
+		// Own keys only: a field named `constructor` must not label itself with
+		// the function `Object.prototype` carries under that name.
 		const fieldName =
-			this.#fields[path] || this.#fields[String(field.name)] || field.name;
+			ownEntry(this.#fields, path) ||
+			ownEntry(this.#fields, String(field.name)) ||
+			field.name;
 		const data: MessageArgs = { field: fieldName, ...args };
 
-		const fieldMessage = this.#messages[`${path}.${rule}`];
+		const fieldMessage = ownEntry(this.#messages, `${path}.${rule}`);
 		if (fieldMessage !== undefined) {
 			return interpolate(fieldMessage, data);
 		}
 
-		const wildcardMessage = this.#messages[`${field.wildCardPath}.${rule}`];
+		const wildcardMessage = ownEntry(
+			this.#messages,
+			`${field.wildCardPath}.${rule}`,
+		);
 		if (wildcardMessage !== undefined) {
 			return interpolate(wildcardMessage, data);
 		}
 
-		const ruleMessage = this.#messages[rule];
+		const ruleMessage = ownEntry(this.#messages, rule);
 		if (ruleMessage !== undefined) {
 			return interpolate(ruleMessage, data);
 		}
