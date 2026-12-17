@@ -42,9 +42,9 @@ describe("rune > upstream parity and named deviations", () => {
 			"a",
 			99,
 		]);
-		expect(jsonNode(rules.tuple([rules.number()]))).toMatchObject({
-			items: false,
-		});
+		// Dropped or kept, an extra item is never refused, so neither schema
+		// closes the tuple.
+		expect(jsonNode(rules.tuple([rules.number()]))).not.toHaveProperty("items");
 		expect(
 			jsonNode(rules.tuple([rules.number()]).allowUnknownProperties()),
 		).not.toHaveProperty("items");

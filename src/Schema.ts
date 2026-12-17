@@ -1325,6 +1325,20 @@ function chainToJSONSchema(
 				node.enum = [args.value];
 				const literalType = JSON_SCHEMA_TYPES[typeof args.value];
 				if (literalType !== undefined) node.type = literalType;
+				// NAMED DEVIATION from upstream, which emits `type: "boolean"`
+				// and the bare value: the schema describes what may be SENT, and
+				// `literal(true)` reads `"on"`, `"1"` and `1` as `true` before
+				// comparing, exactly as non-strict `boolean()` does. The enum
+				// lists those spellings, so the schema no longer refuses input
+				// the validator accepts. A number literal keeps `number()`'s
+				// shape: the numeric strings it reads have no finite spelling.
+				if (typeof args.value === "boolean") {
+					const literal = args.value;
+					node.enum = BOOLEAN_JSON_SCHEMA_VALUES.filter(
+						(spelling) => asBoolean(spelling) === literal,
+					);
+					delete node.type;
+				}
 			}
 			// A list of allowed values is an `enum`, whatever the value type.
 			if (localName === "in" && Array.isArray(args.values)) {
@@ -1400,9 +1414,20 @@ function chainToJSONSchema(
 				const props = built.properties;
 				return isRecordOfUnknown(props) ? props.item : {};
 			});
-			// Items past the last position are dropped, or kept under
-			// allowUnknownProperties(): only the closed tuple refuses them.
-			if (!chain.allowsUnknown) modified.items = false;
+			// NAMED DEVIATION from upstream, which emits `additionalItems: false`
+			// with a fixed `minItems`/`maxItems`: items past the last position
+			// are dropped from the output (or kept under
+			// allowUnknownProperties()), never refused, so the input schema
+			// leaves them open. A missing position is refused only by a chain
+			// that is not optional, so the count required is up to the last
+			// such position.
+			let required = 0;
+			tupleChains.forEach((entry, i) => {
+				if (!entry.isOptionalField) required = i + 1;
+			});
+			const declared =
+				typeof modified.minItems === "number" ? modified.minItems : 0;
+			if (required > declared) modified.minItems = required;
 		}
 		const recordChain = chain.recordValue;
 		if (recordChain) {
