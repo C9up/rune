@@ -1409,11 +1409,17 @@ function chainToJSONSchema(
 		}
 		const tupleChains = chain.tupleItems;
 		if (tupleChains) {
-			modified.prefixItems = tupleChains.map((entry) => {
-				const built = chainToJSONSchema({ item: entry });
-				const props = built.properties;
-				return isRecordOfUnknown(props) ? props.item : {};
-			});
+			// Draft 2020-12 requires a non-empty `prefixItems`, so an empty tuple
+			// leaves the keyword out (a deliberate deviation for validity): the
+			// node is then a plain array that, like any tuple here, leaves items
+			// past the last position open.
+			if (tupleChains.length > 0) {
+				modified.prefixItems = tupleChains.map((entry) => {
+					const built = chainToJSONSchema({ item: entry });
+					const props = built.properties;
+					return isRecordOfUnknown(props) ? props.item : {};
+				});
+			}
 			// NAMED DEVIATION from upstream, which emits `additionalItems: false`
 			// with a fixed `minItems`/`maxItems`: items past the last position
 			// are dropped from the output (or kept under

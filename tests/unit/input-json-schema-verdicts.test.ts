@@ -194,6 +194,21 @@ describe("rune > the input JSON Schema agrees with the validator", () => {
 		);
 	});
 
+	it("an empty tuple omits prefixItems, which draft 2020-12 requires non-empty", () => {
+		const validator = schema({ pair: rules.tuple([]) });
+		const input = validator["~standard"].jsonSchema.input({
+			target: "draft-2020-12",
+		});
+		const properties = isRecord(input.properties) ? input.properties : {};
+		const pair = properties.pair;
+		expect(isRecord(pair)).toBe(true);
+		expect(pair).toMatchObject({ type: "array" });
+		expect(isRecord(pair) && "prefixItems" in pair).toBe(false);
+		// The extra-items policy is unchanged: nothing is refused past the
+		// (absent) positions, and no minimum is required.
+		expectAgreement(rules.tuple([]), [[], [1], [1, "a"], "no", null]);
+	});
+
 	it("agrees on the review's payload", () => {
 		const validator = schema({
 			pair: rules.tuple([rules.number(), rules.string()]),
