@@ -210,8 +210,17 @@ pub struct ValidationResult {
 
 /// Validate data against a schema.
 pub fn validate(request: &ValidationRequest) -> ValidationResult {
+    validate_fields(&request.schema, &request.data)
+}
+
+/// Validate data against a schema already parsed, so a caller that validates
+/// many payloads against one schema parses the schema once.
+pub fn validate_fields(
+    fields: &std::collections::HashMap<String, FieldSchema>,
+    data: &serde_json::Value,
+) -> ValidationResult {
     // Check input is an object
-    let data_obj = match request.data.as_object() {
+    let data_obj = match data.as_object() {
         Some(obj) => obj,
         None => {
             return ValidationResult {
@@ -225,7 +234,7 @@ pub fn validate(request: &ValidationRequest) -> ValidationResult {
     let mut errors = Vec::new();
     let mut validated = serde_json::Map::new();
 
-    for (field, schema) in &request.schema {
+    for (field, schema) in fields {
         let value = data_obj.get(field);
 
         // Check required

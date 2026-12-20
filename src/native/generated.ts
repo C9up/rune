@@ -4,6 +4,11 @@
 // output. Editing this file by hand puts it back where it started: a
 // description that can disagree with the code it describes.
 
-/** Validate data against a schema (JSON string). */
+/** A schema parsed once, to validate many payloads against it. */
 
-export declare function validate(requestJson: string): string;
+export declare class CompiledSchema {
+	/** Parse a schema description (JSON string) once. */
+	constructor(schemaJson: string);
+	/** Validate a payload (JSON string) against the compiled schema. */
+	validate(dataJson: string): string;
+}

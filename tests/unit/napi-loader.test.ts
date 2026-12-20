@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 /** Every function rune calls on its engine. */
-const CALLS = ["validate"];
+const CALLS = ["CompiledSchema"];
 
 const standIn = (omit?: string) =>
 	Object.fromEntries(
@@ -129,18 +129,18 @@ describe("rune > the engine comes from the local build or the platform package",
 		expect(refusal).toMatchObject({ cause: { message: "invalid ELF header" } });
 	});
 
-	it("refuses a platform package from another version, on the validate path too", async () => {
+	it("refuses a platform package from another version, on the compile path too", async () => {
 		const { native, errors } = await withRequire((id) => {
 			if (id === PLATFORM_PACKAGE) return { notValidate: () => null };
 			throw notFound(id);
 		});
 
-		const refusal = refusalOf(() => native.validateNative("{}"));
+		const refusal = refusalOf(() => native.compileNative("{}"));
 
 		expect(refusal).toBeInstanceOf(errors.E_RUNE_NAPI_NOT_FOUND);
 		expect(String(refusal)).toContain(`Fix: install ${PLATFORM_PACKAGE}`);
 		expect(String(Reflect.get(Object(refusal), "cause"))).toContain(
-			`${PLATFORM_PACKAGE} loaded, but it lacks validate.`,
+			`${PLATFORM_PACKAGE} loaded, but it lacks CompiledSchema.`,
 		);
 	});
 

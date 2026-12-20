@@ -37,7 +37,7 @@ const PACKAGE_NAME = "@c9up/rune";
  * from napi-derive's own `type-def` output — rather than restated here, where
  * nothing would notice a `pub fn` gaining a parameter or changing its return.
  */
-const NATIVE_CALLS = ["validate"] as const;
+const NATIVE_CALLS = ["CompiledSchema"] as const;
 
 type NativeRune = Pick<
 	typeof import("./native/generated.js"),
@@ -91,23 +91,42 @@ export interface NativeError {
 	ruleIndex?: number;
 }
 
+/** A schema the engine parsed once, to validate many payloads against. */
+export type NativeSchema = InstanceType<
+	typeof import("./native/generated.js").CompiledSchema
+>;
+
 /**
- * Validate data via the Rust NAPI engine.
+ * Hand a schema description (JSON) to the engine, once per schema.
  */
-export function validateNative(requestJson: string): {
-	valid: boolean;
-	errors: NativeError[];
-	data?: Record<string, unknown>;
-} {
+export function compileNative(schemaJson: string): NativeSchema {
 	if (!attempt.loaded) {
 		throw new E_RUNE_NAPI_NOT_FOUND(
 			[remedy(attempt.suffix, attempt.platformPackage)],
 			causeOf(attempt.cause),
 		);
 	}
+	try {
+		return new attempt.binary.CompiledSchema(schemaJson);
+	} catch (cause) {
+		throw new E_RUNE_NAPI_REQUEST_REFUSED(cause);
+	}
+}
+
+/**
+ * Validate a payload (JSON) against a compiled schema via the Rust NAPI engine.
+ */
+export function validateNative(
+	compiled: NativeSchema,
+	dataJson: string,
+): {
+	valid: boolean;
+	errors: NativeError[];
+	data?: Record<string, unknown>;
+} {
 	let response: string;
 	try {
-		response = attempt.binary.validate(requestJson);
+		response = compiled.validate(dataJson);
 	} catch (cause) {
 		throw new E_RUNE_NAPI_REQUEST_REFUSED(cause);
 	}

@@ -4,14 +4,18 @@ import { describe, expect, it, vi } from "vitest";
  * The engine call is counted through the module the schema imports it from.
  * Wrapping, not replacing: the real engine still answers.
  */
-const engineCalls = vi.hoisted(() => ({ count: 0 }));
+const engineCalls = vi.hoisted(() => ({ count: 0, compiled: 0 }));
 vi.mock("../../src/native.js", async (importOriginal) => {
 	const original = await importOriginal<typeof import("../../src/native.js")>();
 	return {
 		...original,
-		validateNative: (request: string) => {
+		compileNative: (...args: Parameters<typeof original.compileNative>) => {
+			engineCalls.compiled++;
+			return original.compileNative(...args);
+		},
+		validateNative: (...args: Parameters<typeof original.validateNative>) => {
 			engineCalls.count++;
-			return original.validateNative(request);
+			return original.validateNative(...args);
 		},
 	};
 });
@@ -75,5 +79,12 @@ describe("rune > the engine answers like the TypeScript path", () => {
 				message: "The age field must be at least 5",
 			},
 		]);
+	});
+
+	it("hands the schema to the engine once, not once per validation", () => {
+		const v = schema({ name: rules.string().minLength(2) });
+		const before = engineCalls.compiled;
+		for (let run = 0; run < 5; run++) v.validateResult({ name: "ab" });
+		expect(engineCalls.compiled - before).toBe(1);
 	});
 });

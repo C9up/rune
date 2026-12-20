@@ -7,4 +7,6 @@
 
 pub mod engine;
 
-pub use engine::{validate, ValidationError, ValidationRequest, ValidationResult};
+pub use engine::{
+    validate, validate_fields, FieldSchema, ValidationError, ValidationRequest, ValidationResult,
+};

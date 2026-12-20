@@ -11,9 +11,9 @@ vi.mock("../../src/native.js", async (importOriginal) => {
 	const original = await importOriginal<typeof import("../../src/native.js")>();
 	return {
 		...original,
-		validateNative: (request: string) => {
+		validateNative: (...args: Parameters<typeof original.validateNative>) => {
 			engineCalls.count++;
-			return original.validateNative(request);
+			return original.validateNative(...args);
 		},
 	};
 });
@@ -92,12 +92,13 @@ describe("rune > a lone surrogate gets a verdict", () => {
 describe("rune > a request the engine refuses to read", () => {
 	it("falls back to the TypeScript traversal instead of throwing", async () => {
 		// The lone surrogate is in the SCHEMA here, so no payload check sees it:
-		// the engine receives the request and refuses it.
+		// the engine receives the schema and refuses it.
 		const prefixed = rune.create({ code: rune.string().startsWith(HIGH) });
 		const before = engineCalls.count;
 		const refused = prefixed.validateResult({ code: "abc" });
-		// The engine was asked, and could not read the request.
-		expect(engineCalls.count).toBe(before + 1);
+		// The engine refused the schema when it was handed over, so it never
+		// validated anything.
+		expect(engineCalls.count).toBe(before);
 		expect(refused.errors.map((error) => error.rule)).toEqual(["startsWith"]);
 		const [error] = await prefixed.tryValidate({ code: "abc" });
 		expect(error?.messages.map((node) => node.rule)).toEqual(["startsWith"]);

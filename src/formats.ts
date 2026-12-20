@@ -857,7 +857,7 @@ function isDnsLabel(label: string, allowUnderscores = false): boolean {
 
 /** UTF-8 byte length — the unit RFC 5321's 64/254 caps are written in. */
 function byteLength(value: string): number {
-	return new TextEncoder().encode(value).length;
+	return Buffer.byteLength(value, "utf8");
 }
 
 /** Bracketed IP domain literal — `[192.168.0.1]` or `[IPv6:::1]`. */

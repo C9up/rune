@@ -89,7 +89,9 @@ import { interpolate, toWildcardPath } from "./MessagesProvider.js";
 import { detectFileType, extensionMatches, MAGIC_HEAD_BYTES } from "./magic.js";
 import {
 	assertNativeAvailable,
+	compileNative,
 	type NativeError,
+	type NativeSchema,
 	validateNative,
 } from "./native.js";
 import { ownEntry, ownValue } from "./own.js";
@@ -1765,6 +1767,99 @@ function ruleArgs(rule: RuleDef): Record<string, unknown> | undefined {
 }
 
 /**
+ * The {@link FieldContext} of a validation run. A class rather than an object
+ * literal: a context is built for almost every field of a payload, and a
+ * literal allocated four closures and split the path twice each time, which
+ * was most of the traversal's cost. Here the path-derived members are computed
+ * on first read and the methods live on the prototype.
+ */
+class RunFieldContext implements FieldContext {
+	readonly value: unknown;
+	readonly data: Record<string, unknown>;
+	readonly parent: Record<string, unknown> | unknown[];
+	readonly field: string;
+	readonly meta: Record<string, unknown>;
+	readonly isValid: boolean;
+	readonly isArrayMember: boolean;
+	readonly isDefined: boolean;
+	readonly isValidDataType: boolean;
+	readonly #errors: ValidationErrorNode[];
+	readonly #onMutate: (next: unknown) => void;
+
+	constructor(
+		field: string,
+		value: unknown,
+		ctx: RunContext,
+		errors: ValidationErrorNode[],
+		onMutate: (next: unknown) => void,
+	) {
+		this.value = value;
+		this.data = ctx.data;
+		this.parent = ctx.parent;
+		this.field = field;
+		this.meta = ctx.meta;
+		this.isValid = errors.length === 0;
+		this.isArrayMember = Array.isArray(ctx.parent);
+		this.isDefined = value !== undefined && value !== null;
+		this.isValidDataType = errors.length === 0;
+		this.#errors = errors;
+		this.#onMutate = onMutate;
+	}
+
+	get name(): string | number {
+		return fieldNameOf(this.field);
+	}
+
+	get wildCardPath(): string {
+		return toWildcardPath(this.field);
+	}
+
+	getFieldPath(): string {
+		return this.field;
+	}
+
+	mutate(newValue: unknown): void {
+		this.#onMutate(newValue);
+	}
+
+	report(
+		message: string,
+		rule: string,
+		reportedField?: string | FieldContext,
+		args?: Record<string, unknown>,
+	): void {
+		// upstream plugins pass the FIELD CONTEXT here, not a path. Accepting
+		// only a string let the object through and produced a
+		// `ValidationErrorNode.field` that was not a string at runtime.
+		const target = reportedFieldPath(reportedField, this.field);
+		this.#errors.push({
+			field: target,
+			rule,
+			message,
+			...(args ? { meta: args } : {}),
+		});
+	}
+}
+
+/** What a leaf check answers when the full traversal has to decide. */
+const LEAF_MISS: unique symbol = Symbol("rune.leafMiss");
+
+/** The fast check of a chain that is a plain value. */
+type LeafCheck = (raw: unknown) => unknown;
+
+/**
+ * What a rule or mutator is handed when it declares no second parameter: it
+ * cannot read a context, so building one per field would be wasted work.
+ */
+const NO_FIELD_CONTEXT: FieldContext = new RunFieldContext(
+	"",
+	undefined,
+	EMPTY_RUN_CONTEXT,
+	[],
+	() => {},
+);
+
+/**
  * The field context a messages provider is handed.
  *
  * upstream passes the whole `FieldContext`, and a provider transcribed from there
@@ -2206,6 +2301,9 @@ export function schema(
 		};
 	}
 
+	/** The engine's handle on this schema, made on the first native run. */
+	let nativeSchema: NativeSchema | undefined;
+
 	/**
 	 * Run the payload on the Rust engine when the schema is one it can run —
 	 * from EVERY entry point, sync or async, so which one a caller picked never
@@ -2231,7 +2329,8 @@ export function schema(
 		assertNativeAvailable();
 		let rust: ValidationResult<Record<string, unknown>>;
 		try {
-			rust = validateWithRust(compiledFields, data);
+			nativeSchema ??= compileNative(describeSchema(compiledFields));
+			rust = validateWithRust(nativeSchema, compiledFields, data);
 		} catch (error) {
 			// The engine is loaded and could not read THIS request. Its rules
 			// are implemented identically in TypeScript, so the payload gets
@@ -2638,6 +2737,10 @@ export class RuleChain<Output = unknown> {
 	declare readonly [OUTPUT]: Output;
 
 	#rules: RuleDef[] = [];
+	/** Set on a validator's private copy, which nothing edits afterwards. */
+	#sealed = false;
+	/** The fast check of a sealed leaf chain: `undefined` until first asked, `null` when it has none. */
+	#leaf: LeafCheck | null | undefined;
 	#isOptional = false;
 	#isNullable = false;
 	/**
@@ -2674,6 +2777,11 @@ export class RuleChain<Output = unknown> {
 	/** Formats accepted by `date()` — also used to parse `afterField` siblings. */
 	#dateFormats: DateFormat[] | null = null;
 	#nestedSchema: Record<string, RuleChain> | null = null;
+	/** `Object.entries` of the nested shape, taken once: a shape is replaced, never edited. */
+	#nestedEntries: {
+		shape: Record<string, RuleChain>;
+		entries: Array<[string, RuleChain]>;
+	} | null = null;
 	#arrayItemChain: RuleChain | null = null;
 	#allowUnknown = false;
 	#denyUnknown = false;
@@ -2950,6 +3058,7 @@ export class RuleChain<Output = unknown> {
 				grp.noMatch,
 			),
 		);
+		next.#sealed = true;
 		return next;
 	}
 
@@ -5001,38 +5110,7 @@ export class RuleChain<Output = unknown> {
 		errors: ValidationErrorNode[],
 		onMutate: (next: unknown) => void,
 	): FieldContext {
-		return {
-			value,
-			data: ctx.data,
-			parent: ctx.parent,
-			field,
-			meta: ctx.meta,
-			isValid: errors.length === 0,
-			name: fieldNameOf(field),
-			wildCardPath: toWildcardPath(field),
-			isArrayMember: Array.isArray(ctx.parent),
-			isDefined: value !== undefined && value !== null,
-			isValidDataType: errors.length === 0,
-			getFieldPath: () => field,
-			mutate: onMutate,
-			report(
-				message: string,
-				rule: string,
-				reportedField?: string | FieldContext,
-				args?: Record<string, unknown>,
-			): void {
-				// upstream plugins pass the FIELD CONTEXT here, not a path. Accepting
-				// only a string let the object through and produced a
-				// `ValidationErrorNode.field` that was not a string at runtime.
-				const target = reportedFieldPath(reportedField, field);
-				errors.push({
-					field: target,
-					rule,
-					message,
-					...(args ? { meta: args } : {}),
-				});
-			},
-		};
+		return new RunFieldContext(field, value, ctx, errors, onMutate);
 	}
 
 	/**
@@ -5182,18 +5260,22 @@ export class RuleChain<Output = unknown> {
 		walk: Walk = { outputs: [] },
 		slot?: OutputSlot,
 	): { errors: ValidationErrorNode[]; transformed: unknown } {
+		const accepted = this.#acceptedAsLeaf(rawValue);
+		if (accepted !== LEAF_MISS) return { errors: [], transformed: accepted };
 		const pending = walk.pending;
 		// 0. Pre-validation parse() transforms run on the raw value first. upstream
 		//    hands them `(value, { data, parent, meta })` — without the context a
 		//    parser cannot look at a sibling, which is half its purpose.
 		let value = rawValue;
-		const parseCtx: ParseContext = {
-			data: ctx.data,
-			parent: ctx.parent,
-			meta: ctx.meta,
-		};
-		for (const pre of this.#preTransforms) {
-			value = pre(value, parseCtx);
+		if (this.#preTransforms.length > 0) {
+			const parseCtx: ParseContext = {
+				data: ctx.data,
+				parent: ctx.parent,
+				meta: ctx.meta,
+			};
+			for (const pre of this.#preTransforms) {
+				value = pre(value, parseCtx);
+			}
 		}
 		// After `parse()`, before the optional/nullable decision — upstream's order.
 		value = emptyStringAsNull(value);
@@ -5314,6 +5396,69 @@ export class RuleChain<Output = unknown> {
 	 * output; the children's errors are added to `errors`. `slot` is this
 	 * chain's own: a union branch validates the same field and writes there.
 	 */
+	/** The output when this chain is a plain value that accepts `raw`, else {@link LEAF_MISS}. */
+	#acceptedAsLeaf(raw: unknown): unknown {
+		if (!this.#sealed) return LEAF_MISS;
+		if (this.#leaf === undefined) this.#leaf = this.#compileLeaf();
+		return this.#leaf === null ? LEAF_MISS : this.#leaf(raw);
+	}
+
+	/**
+	 * A check for a chain that is a plain value: no nested shape, no hook of its
+	 * own, rules that read nothing but the value. It accepts the payloads the
+	 * full traversal would accept, with the same output, and answers
+	 * {@link LEAF_MISS} for everything else — a rejected value, an absent one —
+	 * so the traversal runs and reports it exactly as before.
+	 */
+	#compileLeaf(): LeafCheck | null {
+		const plain =
+			this.#preTransforms.length === 0 &&
+			this.#useRules.length === 0 &&
+			this.#asyncRules.length === 0 &&
+			this.#outputTransforms.length === 0 &&
+			this.#dateFormats === null &&
+			this.#nestedSchema === null &&
+			this.#arrayItemChain === null &&
+			this.#groups.length === 0 &&
+			this.#recordValueChain === null &&
+			this.#recordKeysCheck === null &&
+			this.#tupleChains === null &&
+			this.#unionChains === null &&
+			this.#contentRule === null &&
+			this.#rules.every((rule) => rule.validate.length < 2) &&
+			this.#transforms.every((transform) => transform.fn.length < 2);
+		if (!plain) return null;
+		const typeRules = this.#rules.filter((rule) =>
+			TYPE_RULE_NAMES.has(rule.name),
+		);
+		const valueRules = this.#rules.filter(
+			(rule) => !TYPE_RULE_NAMES.has(rule.name),
+		);
+		const coercions = [...this.#coercions];
+		const mutators = this.#transforms.map((transform) => transform.fn);
+		return (raw) => {
+			let value = emptyStringAsNull(raw);
+			if (value === undefined || value === null) return LEAF_MISS;
+			for (const coerce of coercions) value = coerce(value);
+			for (const rule of typeRules) {
+				if (!rule.validate(value, NO_FIELD_CONTEXT)) return LEAF_MISS;
+			}
+			for (const mutate of mutators) value = mutate(value, NO_FIELD_CONTEXT);
+			if (value === undefined) return LEAF_MISS;
+			for (const rule of valueRules) {
+				if (!rule.validate(value, NO_FIELD_CONTEXT)) return LEAF_MISS;
+			}
+			return value;
+		};
+	}
+
+	#entriesOf(shape: Record<string, RuleChain>): Array<[string, RuleChain]> {
+		if (this.#nestedEntries?.shape !== shape) {
+			this.#nestedEntries = { shape, entries: Object.entries(shape) };
+		}
+		return this.#nestedEntries.entries;
+	}
+
 	#walkChildren(
 		field: string,
 		value: unknown,
@@ -5366,7 +5511,8 @@ export class RuleChain<Output = unknown> {
 					}
 				}
 			}
-			for (const [nestedField, chain] of Object.entries(shape)) {
+			const childCtx: RunContext = { ...ctx, parent: source };
+			for (const [nestedField, chain] of this.#entriesOf(shape)) {
 				const outputKey = this.#camelCaseKeys
 					? toCamelCaseKey(nestedField)
 					: nestedField;
@@ -5376,10 +5522,16 @@ export class RuleChain<Output = unknown> {
 				// compiler reads `value[name]` and finds the inherited function;
 				// the Rust engine reads JSON, which inherits nothing, so reading it
 				// here gave the two paths opposite verdicts.
+				const nestedValue = ownValue(source, nestedField);
+				const nestedAccepted = chain.#acceptedAsLeaf(nestedValue);
+				if (nestedAccepted !== LEAF_MISS) {
+					obj[outputKey] = nestedAccepted;
+					continue;
+				}
 				const nestedResult = chain._validateWithTransform(
 					childPath(field, nestedField),
-					ownValue(source, nestedField),
-					{ ...ctx, parent: source },
+					nestedValue,
+					childCtx,
 					walk,
 					{
 						read: () => ownValue(obj, outputKey),
@@ -5496,11 +5648,17 @@ export class RuleChain<Output = unknown> {
 		if (this.#arrayItemChain && Array.isArray(transformed)) {
 			const arr: unknown[] = [...transformed];
 			transformed = arr;
+			const itemCtx: RunContext = { ...ctx, parent: arr };
 			for (let i = 0; i < arr.length; i++) {
+				const itemAccepted = this.#arrayItemChain.#acceptedAsLeaf(arr[i]);
+				if (itemAccepted !== LEAF_MISS) {
+					arr[i] = itemAccepted;
+					continue;
+				}
 				const itemResult = this.#arrayItemChain._validateWithTransform(
 					childPath(field, i),
 					arr[i],
-					{ ...ctx, parent: arr },
+					itemCtx,
 					walk,
 					{
 						read: () => arr[i],
@@ -5757,13 +5915,14 @@ export class RuleChain<Output = unknown> {
 		ctx: RunContext,
 	): ValidationErrorNode | null {
 		let context: FieldContext | undefined;
-		const fieldContext = (): FieldContext =>
-			(context ??= this.#makeFieldContext(field, value, ctx, [], () => {}));
 		for (const rule of this.#rules) {
-			if (
-				TYPE_RULE_NAMES.has(rule.name) &&
-				!rule.validate(value, fieldContext())
-			) {
+			if (!TYPE_RULE_NAMES.has(rule.name)) continue;
+			let given = NO_FIELD_CONTEXT;
+			if (rule.validate.length >= 2) {
+				context ??= this.#makeFieldContext(field, value, ctx, [], () => {});
+				given = context;
+			}
+			if (!rule.validate(value, given)) {
 				return {
 					field,
 					rule: rule.name,
@@ -5785,18 +5944,21 @@ export class RuleChain<Output = unknown> {
 		// Built once and only if a rule actually reads it: most rules take the
 		// value alone, and a context per rule per field is pure waste.
 		let context: FieldContext | undefined;
-		const fieldContext = (): FieldContext =>
-			(context ??= this.#makeFieldContext(
-				field,
-				transformed,
-				ctx,
-				[],
-				() => {},
-			));
 		for (const rule of this.#rules) {
 			if (TYPE_RULE_NAMES.has(rule.name)) continue;
 			if (this.#bail && errors.length > 0) break;
-			if (!rule.validate(transformed, fieldContext())) {
+			let given = NO_FIELD_CONTEXT;
+			if (rule.validate.length >= 2) {
+				context ??= this.#makeFieldContext(
+					field,
+					transformed,
+					ctx,
+					[],
+					() => {},
+				);
+				given = context;
+			}
+			if (!rule.validate(transformed, given)) {
 				errors.push({
 					field,
 					rule: rule.name,
@@ -5842,7 +6004,9 @@ export class RuleChain<Output = unknown> {
 			// kept it read whatever the next transform wrote.
 			result = transform.fn(
 				result,
-				this.#makeFieldContext(field, result, ctx, [], () => {}),
+				transform.fn.length < 2
+					? NO_FIELD_CONTEXT
+					: this.#makeFieldContext(field, result, ctx, [], () => {}),
 			);
 		}
 		return result;
@@ -5873,8 +6037,24 @@ function asPrimitive(value: unknown): string | number | boolean {
  * `varchar(n)` column counts in. Every string length rule (`minLength`,
  * `maxLength`, `fixedLength`, string `min`/`max`) and the native engine use it.
  */
+function codePointCount(text: string): number {
+	let count = text.length;
+	for (let i = 0; i < text.length; i++) {
+		const unit = text.charCodeAt(i);
+		// A high surrogate followed by a low one is a single code point.
+		if (unit >= 0xd800 && unit <= 0xdbff) {
+			const next = text.charCodeAt(i + 1);
+			if (next >= 0xdc00 && next <= 0xdfff) {
+				count--;
+				i++;
+			}
+		}
+	}
+	return count;
+}
+
 function sizedLength(value: unknown): number {
-	if (typeof value === "string") return [...value].length;
+	if (typeof value === "string") return codePointCount(value);
 	if (Array.isArray(value)) return value.length;
 	return -1;
 }
@@ -6165,10 +6345,11 @@ function fitsNativeParser(
 	return true;
 }
 
-function validateWithRust(
-	fields: Record<string, RuleChain>,
-	data: Record<string, unknown>,
-): ValidationResult<Record<string, unknown>> {
+/**
+ * The schema as the engine reads it, serialised. Done once per schema, when
+ * its engine handle is made: the payload is the only thing sent per call.
+ */
+function describeSchema(fields: Record<string, RuleChain>): string {
 	const schemaDesc: Record<
 		string,
 		{
@@ -6192,7 +6373,14 @@ function validateWithRust(
 			bail: chain.bails,
 		};
 	}
+	return JSON.stringify(schemaDesc);
+}
 
+function validateWithRust(
+	compiled: NativeSchema,
+	fields: Record<string, RuleChain>,
+	data: Record<string, unknown>,
+): ValidationResult<Record<string, unknown>> {
 	// Only the declared fields cross the boundary: the engine never looks at
 	// anything else, and serialising the whole body handed it undeclared junk
 	// nested past what its parser accepts. `fromEntries` defines own keys, so a
@@ -6202,8 +6390,7 @@ function validateWithRust(
 			.filter((field) => Object.hasOwn(data, field))
 			.map((field) => [field, emptyStringAsNull(data[field])]),
 	);
-	const request = JSON.stringify({ schema: schemaDesc, data: declared });
-	const native = validateNative(request);
+	const native = validateNative(compiled, JSON.stringify(declared));
 	if (native.valid && native.data !== undefined) {
 		return { valid: true, errors: [], data: native.data };
 	}
