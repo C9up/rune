@@ -1845,7 +1845,7 @@ class RunFieldContext implements FieldContext {
 const LEAF_MISS: unique symbol = Symbol("rune.leafMiss");
 
 /** The fast check of a chain that is a plain value. */
-type LeafCheck = (raw: unknown) => unknown;
+type Accepter = (raw: unknown) => unknown;
 
 /**
  * What a rule or mutator is handed when it declares no second parameter: it
@@ -2740,7 +2740,7 @@ export class RuleChain<Output = unknown> {
 	/** Set on a validator's private copy, which nothing edits afterwards. */
 	#sealed = false;
 	/** The fast check of a sealed leaf chain: `undefined` until first asked, `null` when it has none. */
-	#leaf: LeafCheck | null | undefined;
+	#accepter: Accepter | null | undefined;
 	#isOptional = false;
 	#isNullable = false;
 	/**
@@ -5260,8 +5260,23 @@ export class RuleChain<Output = unknown> {
 		walk: Walk = { outputs: [] },
 		slot?: OutputSlot,
 	): { errors: ValidationErrorNode[]; transformed: unknown } {
-		const accepted = this.#acceptedAsLeaf(rawValue);
+		const accepted = this.#accepted(rawValue);
 		if (accepted !== LEAF_MISS) return { errors: [], transformed: accepted };
+		return this.#traverse(field, rawValue, ctx, walk, slot);
+	}
+
+	/**
+	 * {@link _validateWithTransform} once the accepter has been tried: a parent
+	 * that already asked it calls this directly, so a value an object or an
+	 * array refuses is not scanned again by every level above its children.
+	 */
+	#traverse(
+		field: string,
+		rawValue: unknown,
+		ctx: RunContext,
+		walk: Walk,
+		slot: OutputSlot | undefined,
+	): { errors: ValidationErrorNode[]; transformed: unknown } {
 		const pending = walk.pending;
 		// 0. Pre-validation parse() transforms run on the raw value first. upstream
 		//    hands them `(value, { data, parent, meta })` — without the context a
@@ -5396,29 +5411,38 @@ export class RuleChain<Output = unknown> {
 	 * output; the children's errors are added to `errors`. `slot` is this
 	 * chain's own: a union branch validates the same field and writes there.
 	 */
-	/** The output when this chain is a plain value that accepts `raw`, else {@link LEAF_MISS}. */
-	#acceptedAsLeaf(raw: unknown): unknown {
-		if (!this.#sealed) return LEAF_MISS;
-		if (this.#leaf === undefined) this.#leaf = this.#compileLeaf();
-		return this.#leaf === null ? LEAF_MISS : this.#leaf(raw);
+	/** The output when this chain accepts `raw` on the fast path, else {@link LEAF_MISS}. */
+	#accepted(raw: unknown): unknown {
+		const accept = this.#accepterOf();
+		return accept === null ? LEAF_MISS : accept(raw);
+	}
+
+	/** The compiled accepter of a sealed chain, built on first use; `null` when there is none. */
+	#accepterOf(): Accepter | null {
+		if (!this.#sealed) return null;
+		if (this.#accepter === undefined) this.#accepter = this.#compileAccepter();
+		return this.#accepter;
 	}
 
 	/**
-	 * A check for a chain that is a plain value: no nested shape, no hook of its
-	 * own, rules that read nothing but the value. It accepts the payloads the
-	 * full traversal would accept, with the same output, and answers
-	 * {@link LEAF_MISS} for everything else — a rejected value, an absent one —
-	 * so the traversal runs and reports it exactly as before.
+	 * A check for a chain whose rules read nothing but the value: no hook of
+	 * its own, and, for an object or an array, every child compiled the same
+	 * way. It accepts the payloads the full traversal would accept, with the
+	 * same output, and answers {@link LEAF_MISS} for everything else (a
+	 * rejected value, an absent one, an unknown key to refuse), so the
+	 * traversal runs and reports it exactly as before.
+	 *
+	 * An object or an array is one function over its children's accepters:
+	 * the valid path allocates the output and nothing else, where the
+	 * traversal allocated a result, a path and a slot per child.
 	 */
-	#compileLeaf(): LeafCheck | null {
+	#compileAccepter(): Accepter | null {
 		const plain =
 			this.#preTransforms.length === 0 &&
 			this.#useRules.length === 0 &&
 			this.#asyncRules.length === 0 &&
 			this.#outputTransforms.length === 0 &&
 			this.#dateFormats === null &&
-			this.#nestedSchema === null &&
-			this.#arrayItemChain === null &&
 			this.#groups.length === 0 &&
 			this.#recordValueChain === null &&
 			this.#recordKeysCheck === null &&
@@ -5436,7 +5460,7 @@ export class RuleChain<Output = unknown> {
 		);
 		const coercions = [...this.#coercions];
 		const mutators = this.#transforms.map((transform) => transform.fn);
-		return (raw) => {
+		const own: Accepter = (raw) => {
 			let value = emptyStringAsNull(raw);
 			if (value === undefined || value === null) return LEAF_MISS;
 			for (const coerce of coercions) value = coerce(value);
@@ -5450,6 +5474,53 @@ export class RuleChain<Output = unknown> {
 			}
 			return value;
 		};
+		if (this.#nestedSchema !== null) {
+			// Unknown keys are dropped, kept or refused by the traversal: only the
+			// default (dropped) is compiled.
+			if (this.#allowUnknown || this.#denyUnknown) return null;
+			const fields: Array<{ name: string; key: string; accept: Accepter }> = [];
+			for (const [name, chain] of this.#entriesOf(this.#nestedSchema)) {
+				const accept = chain.#accepterOf();
+				if (accept === null) return null;
+				fields.push({
+					name,
+					key: this.#camelCaseKeys ? toCamelCaseKey(name) : name,
+					accept,
+				});
+			}
+			return (raw) => {
+				const value = own(raw);
+				if (value === LEAF_MISS || !isPlainObject(value)) return LEAF_MISS;
+				const out: Record<string, unknown> = {};
+				for (const field of fields) {
+					const accepted = field.accept(ownValue(value, field.name));
+					if (accepted === LEAF_MISS) return LEAF_MISS;
+					out[field.key] = accepted;
+				}
+				return out;
+			};
+		}
+		if (this.#arrayItemChain !== null) {
+			const accept = this.#arrayItemChain.#accepterOf();
+			if (accept === null) return null;
+			return (raw) => {
+				const value = own(raw);
+				if (value === LEAF_MISS || !Array.isArray(value)) return LEAF_MISS;
+				const out: unknown[] = [];
+				for (let i = 0; i < value.length; i++) {
+					const accepted = accept(value[i]);
+					if (accepted === LEAF_MISS) return LEAF_MISS;
+					out.push(accepted);
+				}
+				return out;
+			};
+		}
+		return own;
+	}
+
+	/** Whether this chain holds an object shape or an array of items. */
+	get #isShape(): boolean {
+		return this.#nestedSchema !== null || this.#arrayItemChain !== null;
 	}
 
 	#entriesOf(shape: Record<string, RuleChain>): Array<[string, RuleChain]> {
@@ -5523,12 +5594,16 @@ export class RuleChain<Output = unknown> {
 				// the Rust engine reads JSON, which inherits nothing, so reading it
 				// here gave the two paths opposite verdicts.
 				const nestedValue = ownValue(source, nestedField);
-				const nestedAccepted = chain.#acceptedAsLeaf(nestedValue);
+				// The object just refused was scanned through this child already: a
+				// nested shape goes to its own children, which are tried one by one.
+				const nestedAccepted = chain.#isShape
+					? LEAF_MISS
+					: chain.#accepted(nestedValue);
 				if (nestedAccepted !== LEAF_MISS) {
 					obj[outputKey] = nestedAccepted;
 					continue;
 				}
-				const nestedResult = chain._validateWithTransform(
+				const nestedResult = chain.#traverse(
 					childPath(field, nestedField),
 					nestedValue,
 					childCtx,
@@ -5650,12 +5725,12 @@ export class RuleChain<Output = unknown> {
 			transformed = arr;
 			const itemCtx: RunContext = { ...ctx, parent: arr };
 			for (let i = 0; i < arr.length; i++) {
-				const itemAccepted = this.#arrayItemChain.#acceptedAsLeaf(arr[i]);
+				const itemAccepted = this.#arrayItemChain.#accepted(arr[i]);
 				if (itemAccepted !== LEAF_MISS) {
 					arr[i] = itemAccepted;
 					continue;
 				}
-				const itemResult = this.#arrayItemChain._validateWithTransform(
+				const itemResult = this.#arrayItemChain.#traverse(
 					childPath(field, i),
 					arr[i],
 					itemCtx,
