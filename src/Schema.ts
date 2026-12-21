@@ -2697,14 +2697,7 @@ function creditCardMessage(providers: readonly string[]): string {
 
 /** The comparison operators of `requiredWhen(otherField, operator, value)`. */
 export type RequiredWhenOperator =
-	| "="
-	| "!="
-	| ">"
-	| "<"
-	| ">="
-	| "<="
-	| "in"
-	| "notIn";
+	"=" | "!=" | ">" | "<" | ">=" | "<=" | "in" | "notIn";
 
 /**
  * A conditional-required condition (upstream `requiredWhen` family): true

@@ -291,13 +291,7 @@ export function startOfDay(date: Date): Date {
 
 /** Granularity of a date comparison (upstream `{ compare }`, dayjs units). */
 export type CompareUnit =
-	| "millisecond"
-	| "second"
-	| "minute"
-	| "hour"
-	| "day"
-	| "month"
-	| "year";
+	"millisecond" | "second" | "minute" | "hour" | "day" | "month" | "year";
 
 /**
  * Truncate a date to `unit`, so a comparison ignores everything finer.
