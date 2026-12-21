@@ -1843,6 +1843,13 @@ class RunFieldContext implements FieldContext {
 
 /** What a leaf check answers when the full traversal has to decide. */
 const LEAF_MISS: unique symbol = Symbol("rune.leafMiss");
+/**
+ * What an accepter answers for a value that is absent and allowed to be: the
+ * key stays out of the output, as the traversal leaves it. Only a parent's
+ * generated function understands it; {@link RuleChain.#accepted} turns it back
+ * into {@link LEAF_MISS}, so the traversal reports and writes it as before.
+ */
+const ABSENT: unique symbol = Symbol("rune.absent");
 
 /** The fast check of a chain that is a plain value. */
 type Accepter = (raw: unknown) => unknown;
@@ -5414,7 +5421,9 @@ export class RuleChain<Output = unknown> {
 	/** The output when this chain accepts `raw` on the fast path, else {@link LEAF_MISS}. */
 	#accepted(raw: unknown): unknown {
 		const accept = this.#accepterOf();
-		return accept === null ? LEAF_MISS : accept(raw);
+		if (accept === null) return LEAF_MISS;
+		const accepted = accept(raw);
+		return accepted === ABSENT ? LEAF_MISS : accepted;
 	}
 
 	/** The compiled accepter of a sealed chain, built on first use; `null` when there is none. */
@@ -5460,9 +5469,20 @@ export class RuleChain<Output = unknown> {
 		);
 		const coercions = [...this.#coercions];
 		const mutators = this.#transforms.map((transform) => transform.fn);
+		// The chain's verdict on a value that is absent (`undefined`, `null`, or
+		// an empty string read as `null`), as the traversal gives it: `null` is
+		// kept by `nullable()` and dropped by `optional()`, and a `requiredIf*`
+		// condition may refuse either, so it is left to the traversal.
+		const undefinedOk =
+			this.#isOptional && this.#requiredConditions.length === 0;
+		const nullOk =
+			(this.#isOptional || this.#isNullable) &&
+			this.#requiredConditions.length === 0;
+		const nullOutput = this.#isNullable ? null : ABSENT;
 		const own: Accepter = (raw) => {
 			let value = emptyStringAsNull(raw);
-			if (value === undefined || value === null) return LEAF_MISS;
+			if (value === undefined) return undefinedOk ? ABSENT : LEAF_MISS;
+			if (value === null) return nullOk ? nullOutput : LEAF_MISS;
 			for (const coerce of coercions) value = coerce(value);
 			for (const rule of typeRules) {
 				if (!rule.validate(value, NO_FIELD_CONTEXT)) return LEAF_MISS;
@@ -5490,12 +5510,15 @@ export class RuleChain<Output = unknown> {
 			}
 			return (raw) => {
 				const value = own(raw);
+				if (value === ABSENT) return ABSENT;
 				if (value === LEAF_MISS || !isPlainObject(value)) return LEAF_MISS;
 				const out: Record<string, unknown> = {};
 				for (const field of fields) {
+					// `ownValue`, never `value[name]`: a key inherited from
+					// `Object.prototype` is not the payload's.
 					const accepted = field.accept(ownValue(value, field.name));
 					if (accepted === LEAF_MISS) return LEAF_MISS;
-					out[field.key] = accepted;
+					if (accepted !== ABSENT) out[field.key] = accepted;
 				}
 				return out;
 			};
@@ -5505,11 +5528,13 @@ export class RuleChain<Output = unknown> {
 			if (accept === null) return null;
 			return (raw) => {
 				const value = own(raw);
+				if (value === ABSENT) return ABSENT;
 				if (value === LEAF_MISS || !Array.isArray(value)) return LEAF_MISS;
 				const out: unknown[] = [];
 				for (let i = 0; i < value.length; i++) {
 					const accepted = accept(value[i]);
-					if (accepted === LEAF_MISS) return LEAF_MISS;
+					// An absent item is the traversal's to place in the array.
+					if (accepted === LEAF_MISS || accepted === ABSENT) return LEAF_MISS;
 					out.push(accepted);
 				}
 				return out;

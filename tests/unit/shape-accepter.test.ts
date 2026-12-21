@@ -144,4 +144,107 @@ describe("rune > shape accepter", () => {
 		// The generator must reach the accepting path, or the comparison proves nothing.
 		expect(accepted).toBeGreaterThan(20);
 	});
+
+	it("keeps the fast path when an optional field is absent", () => {
+		// `trim()` runs once per accepted `name`: twice when the root's attempt
+		// is refused and the traversal reads the field again.
+		const trimmed = vi.spyOn(String.prototype, "trim");
+		try {
+			const result = build(same).validateResult({
+				customer: { email: "a@b.co", name: "Ada", tags: [] },
+				lines: [{ sku: "SKU-1", quantity: 2, gift: false }],
+			});
+			expect(result.valid).toBe(true);
+			expect(result.data).toEqual({
+				customer: { email: "a@b.co", name: "Ada", tags: [] },
+				lines: [{ sku: "SKU-1", quantity: 2, gift: false }],
+			});
+			expect(Object.hasOwn(result.data ?? {}, "note")).toBe(false);
+			expect(trimmed).toHaveBeenCalledTimes(1);
+		} finally {
+			trimmed.mockRestore();
+		}
+	});
+});
+
+/**
+ * Optional, nullable and nullish fields, some named after members of
+ * `Object.prototype`: an absent field must read as absent, never as the
+ * function it would inherit.
+ */
+function buildAbsent(wrap: Wrap) {
+	return rune.schema({
+		constructor: wrap(rune.string().minLength(2).optional()),
+		toString: wrap(rune.string().maxLength(4).nullable()),
+		hasOwnProperty: wrap(rune.number({ strict: true }).nullish()),
+		valueOf: wrap(rune.string().optional()),
+		required: wrap(rune.string().minLength(1)),
+		inner: wrap(
+			rune.object({
+				a: wrap(rune.string().optional()),
+				b: wrap(rune.number({ strict: true }).nullable()),
+			}),
+		),
+		items: wrap(
+			rune.array(wrap(rune.string().minLength(1).optional())).optional(),
+		),
+	});
+}
+
+describe("rune > shape accepter > absent fields", () => {
+	it("never reads a key inherited from Object.prototype", () => {
+		const fast = buildAbsent(same);
+		const reference = buildAbsent(traversed);
+		const input = { required: "x", toString: null, inner: { b: null } };
+		const got = fast.validateResult(structuredClone(input));
+		expect(got).toEqual(reference.validateResult(structuredClone(input)));
+		expect(got.valid).toBe(true);
+		const data = got.data as Record<string, unknown>;
+		expect(Object.hasOwn(data, "constructor")).toBe(false);
+		expect(Object.hasOwn(data, "valueOf")).toBe(false);
+		expect(Object.hasOwn(data, "hasOwnProperty")).toBe(false);
+		expect(data.toString).toBeNull();
+	});
+
+	it("gives the verdict, the errors and the output of the traversal alone, absent fields included", () => {
+		const random = seeded(11);
+		const fast = buildAbsent(same);
+		const reference = buildAbsent(traversed);
+		const absent = Symbol("absent");
+		const maybe = (values: readonly unknown[]): unknown =>
+			random() < 0.4
+				? absent
+				: values[random() < 0.7 ? 0 : Math.floor(random() * values.length)];
+		let accepted = 0;
+		for (let i = 0; i < 4000; i++) {
+			const input: Record<string, unknown> = {};
+			const set = (key: string, value: unknown) => {
+				if (value !== absent) input[key] = value;
+			};
+			set("constructor", maybe(["ab", "a", null, undefined, "", 5]));
+			set("toString", maybe(["abc", "abcde", null, undefined, "", 5]));
+			set("hasOwnProperty", maybe([3, null, undefined, "3", 0]));
+			set("valueOf", maybe(["v", null, undefined, "", 1]));
+			set("required", random() < 0.9 ? "x" : maybe(["", null, undefined]));
+			set(
+				"inner",
+				maybe([
+					{},
+					{ a: "s", b: 1 },
+					{ b: null },
+					{ a: null, b: "1" },
+					null,
+					"no",
+				]),
+			);
+			set(
+				"items",
+				maybe([[], ["a"], ["a", undefined], ["a", null, ""], null, "no"]),
+			);
+			const got = fast.validateResult(structuredClone(input));
+			expect(got).toEqual(reference.validateResult(structuredClone(input)));
+			if (got.valid) accepted++;
+		}
+		expect(accepted).toBeGreaterThan(20);
+	});
 });
