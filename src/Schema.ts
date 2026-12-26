@@ -1403,11 +1403,8 @@ function chainToJSONSchema(
 		// Containers: describe what they hold, not just that they are containers.
 		const itemChain = chain.arrayItem;
 		if (itemChain) {
-			modified.items = chainToJSONSchema({ item: itemChain }).properties as
-				| Record<string, unknown>
-				| undefined;
-			if (isRecordOfUnknown(modified.items))
-				modified.items = modified.items.item;
+			const held: unknown = chainToJSONSchema({ item: itemChain }).properties;
+			modified.items = isRecordOfUnknown(held) ? held.item : held;
 		}
 		const tupleChains = chain.tupleItems;
 		if (tupleChains) {
